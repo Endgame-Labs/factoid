@@ -1802,12 +1802,12 @@ All dates are 2026-11-13 unless noted.
      as-of) and 1 gained, with false changes up slightly on two sets. With nothing gained to offset it, the saving waits
      for a version that keeps the as-of answers.
 134. The repair prompt's default reference rule is unchanged (2026-11-23, issue #24). A rule to keep a reference the
-     text leaves open as worded fixed END-10179's case (3 of 140 repairs guessed wrong without it, 0 of 100 with it),
+     text leaves open as worded fixed one project's case (3 of 140 repairs guessed wrong without it, 0 of 100 with it),
      so it was run against the default on all three example apps. Nothing moved past noise: calls the same, rejected
      facts within a few either way, CUAD F1 0.810 to 0.808 and 0.837 to 0.834, mediasum QA facts@2048 193 to 192 of
      200, NBA facts 4,381 to 4,353, and one of 11 as-of answers lost on amendments_fresh with one gained on
      amendments_heldout. A rule that buys nothing on the evals stays out of everyone's prompt; a project that needs it
-     sets `repair_guidance`, as END-10179 does.
+     sets `repair_guidance`, as that project does.
 135. Factoid ships list prices in `prices.json` (2026-11-23, Kyle; issue #7). Scorecards showed `cost: 0.0`, so the
      decision step looked like the biggest cost by tokens alone. At list prices (Jev and Rune $0.042 per million input
      tokens, output free; GLM 5.3 Flash $0.15 in and $0.50 out) a mediasum dev run costs about $2.70: Jev $1.60 and GLM
