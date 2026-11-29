@@ -787,10 +787,11 @@ class Factoid:
         for row in self.store.facts_quoting(document_id):
             if self._withdraw(row["id"], document_id, reason):
                 continue
-            if row["status"] not in ("retracted", "replaced"):  # no document states it now
+            status = self.store.fact_row(row["id"])["status"]  # an earlier fact's undo may have restored it
+            if status not in ("retracted", "replaced"):  # no document states it now
                 self.store.replace_fact(row["id"], None, reason)
                 replaced.append(row["id"])
-            if row["status"] in ("current", "contradicted", "replaced"):  # what it did while it stood
+            if status in ("current", "contradicted", "replaced"):  # what it did while it stood
                 self._undo_changes(row["id"])
         self.index.delete(self.ns("chunks"), self.store.delete_chunks(document_id))
         return replaced

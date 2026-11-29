@@ -937,6 +937,20 @@ def test_a_fact_no_document_states_no_longer_holds_what_it_changed(make_app, fak
     assert Fact.get(old.id).status == "current"
 
 
+@pytest.mark.parametrize("newer_first", [True, False])
+def test_withdrawing_a_document_restores_what_its_facts_retired_in_either_order(make_app, fake, newer_first):
+    app = build(make_app, fake)
+    _answer(fake, "unrelated", "-", "-")  # the facts retire each other by hand below
+    caps = [f"Vega's liability to Orion is capped at {cap}." for cap in ("$1M", "$2M", "$3M")]
+    old = _cap(app, caps[0], "2025-01-01T00:00:00Z", "e.txt").facts[0]
+    both = _cap(app, "\n\n".join(caps[:0:-1] if newer_first else caps[1:]), "2025-03-01T00:00:00Z", "w.txt")
+    two, three = sorted(both.facts, key=lambda f: f.text)
+    Fact.get(two.id).supersede(Fact.get(old.id))
+    Fact.get(three.id).supersede(Fact.get(two.id))
+    app.withdraw_document(both.document.id)
+    assert [Fact.get(f.id).status for f in (old, two, three)] == ["current", "replaced", "replaced"]
+
+
 def test_an_undo_passes_through_a_fact_no_document_states(make_app, fake):
     app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
     old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]

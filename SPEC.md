@@ -1365,7 +1365,7 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   stored fact to each of its document's `context` entities that the fact does not link yet, with an `entity.linked`
   event each, and indexes the fact again with the vector it has, so search finds it under that entity (decision 117).
   A cell that is the same on a keyed re-import gets its document's context the same way, and loses the context the
-  document no longer gives, as a restated fact does.
+  document no longer gives, as a restated fact does, with a `fact.updated` event.
 - **A retract undoes what the fact did** (decision 151, Proposed). When `Fact.retract` or `--keep` retracts a fact
   that still stood, its open contradictions are settled with `how: retracted`, and each fact it superseded, ended, or
   corrected that is still retired is restored, unless a fact that is not retracted still holds it there. A retracted

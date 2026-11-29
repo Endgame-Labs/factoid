@@ -377,8 +377,8 @@ class Store:
                 self.event(db, "entity.linked", m["entity_id"], fact=m["fact_id"], method=m.get("method"))
 
     def facts_quoting(self, document_id: str) -> list[Any]:
-        """The id, owning document, and status of each fact a document quotes, in the order the facts were saved."""
-        return self.query("select id, document_id, status from facts where id in "
+        """The id and owning document of each fact a document quotes, in the order the facts were saved."""
+        return self.query("select id, document_id from facts where id in "
                           "(select fact_id from quotes where document_id = ?) order by rowid", (document_id,))
 
     def withdraw(self, fact_id: str, document_id: str, reason: str) -> list[str]:
@@ -414,12 +414,14 @@ class Store:
         return left
 
     def drop_context(self, fact_id: str, document_id: str | None, entity_ids: list[str]) -> None:
-        """Take the `context` mentions of these entities that a document gave off a stored fact. One with no
-        `document_id` counts as the fact's own document's."""
+        """Take the `context` mentions of these entities that a document gave off a stored fact, with a `fact.updated`
+        event if any left. One with no `document_id` counts as the fact's own document's."""
         with self.tx() as db:
-            db.executemany("delete from mentions where fact_id = ? and role = 'context' and entity_id = ? and "
-                           "(document_id = ? or document_id is null)",
-                           [(fact_id, entity_id, document_id) for entity_id in entity_ids])
+            dropped = [entity_id for entity_id in entity_ids if db.execute(
+                "delete from mentions where fact_id = ? and role = 'context' and entity_id = ? and "
+                "(document_id = ? or document_id is null)", (fact_id, entity_id, document_id)).rowcount]
+            if dropped:
+                self.event(db, "fact.updated", fact_id, context_dropped=dropped, document_id=document_id)
 
     def set_status(self, fact_id: str, status: str, event: str, **data: Any) -> None:
         with self.tx() as db:

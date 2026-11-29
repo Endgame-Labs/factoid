@@ -7,6 +7,7 @@ import pytest
 
 from factoid import Entity, Fact, Identity, Ignore, Mention, Property, StructuredDocument, Text
 from factoid.document import Raw
+from factoid.exports import changes
 from factoid.structured import read_rows
 
 
@@ -140,8 +141,11 @@ def test_cell_facts_carry_what_their_document_is_about(make_app, fake):
     mira = app.store.entity_by_key("company_id", "M-2")
     for fact in result.facts:
         assert [m.entity_id for m in Fact.get(fact.id).mentions if m.role == "context"] == [mira]
+    since = app.store.last_event()
     app.ingest(Raw(REGISTER, {}, uri="register.csv"), document_type=TargetRegister, again=True)
-    assert about("M-2") == set()
+    exported = changes(app, since, app.store.last_event()).facts
+    assert about("M-2") == set() and {r["id"] for r in exported} == ids
+    assert not any(m["role"] == "context" for r in exported for m in r["mentions"])
 
 
 def test_records_and_a_header_that_matches_no_class(make_app, fake):

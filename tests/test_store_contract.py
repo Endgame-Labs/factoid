@@ -216,6 +216,17 @@ def test_a_documents_quotes_and_context_belong_to_it(store):
     assert store.quotes("f1") == [] and [m["entity_id"] for m in store.mentions("f1")] == ["e1"]
 
 
+def test_dropping_context_takes_only_what_that_document_gave(store):
+    _doc(store)
+    _doc(store, "doc_2")
+    _entity(store, "e2", "Lyra")
+    _fact(store, "f1", "Vega pays Orion.")
+    store.add_mentions([{"fact_id": "f1", "text": "Lyra", "role": "context", "entity_id": "e2", "method": "context",
+                         "document_id": d} for d in ("doc_1", "doc_2", None)])
+    store.drop_context("f1", "doc_1", ["e2"])  # one with no document is the fact's own document's
+    assert [m["document_id"] for m in store.mentions("f1")] == ["doc_2"] and _types(store, "f1")[-1] == "fact.updated"
+
+
 def test_a_store_made_before_witnesses_opens_and_keeps_them(tmp_path):
     old = sqlite3.connect(tmp_path / "store.db")
     old.execute("create table mentions (fact_id text not null, text text not null, kind text, "
