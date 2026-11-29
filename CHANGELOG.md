@@ -19,16 +19,16 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   `fact.updated` events, which exports pick up.
 - **`Fact.restore(reason)` runs as a step.** Its hooks get the reason first, as `after_restore(self, reason,
   result=None)`. A hook written as `after_restore(self, result=None)` raises `TypeError`, after the retract is stored.
-- **A fact stands while any document states it.** Each document that states a fact is a witness, with its own quotes
-  and `context` links. A document's new version takes off only its own quotes and links, and a fact is `replaced` only
-  when no document quotes it. If its own document leaves, the earliest remaining witness owns it. A re-save keeps
-  other documents' quotes, and a confirming document's new version no longer piles up quotes. The `distinct` fact eval
-  no longer lists other documents' facts, so a repeat goes to resolve and confirms the stored fact instead of being
-  dropped, at one resolve request per repeat. `distinct` is not asked when it has nothing to list, which is most of
-  the time. A fact that links no entity is compared with the stored facts most like it. New
-  `app.withdraw_document(document_id, reason="")` takes a document back, and undoes what a fact only it stated did.
-  It raises `LookupError` for a document that is not stored. Stores gain a `mentions.document_id` column on open, and
-  the API and exports give it for each `context` mention.
+- **A fact stands while any document states it.** Each document that states a fact is a witness, with its own quotes and
+  `context` links. A document's new version takes off only its own quotes and links, and a fact is `replaced` only when
+  no document quotes it. If its own document leaves, the witness Factoid read first owns it, with that document's date.
+  A re-save keeps other documents' quotes, and a confirming document's new version no longer piles up quotes. The
+  `distinct` fact eval no longer lists other documents' facts, so a repeat goes to resolve and confirms the stored fact
+  instead of being dropped, at one resolve request per repeat. `distinct` is not asked when it has nothing to list,
+  which is most of the time. A fact that links no entity is compared with the stored facts most like it. New
+  `app.withdraw_document(document_id, reason="")` takes a document back, and undoes what a fact only it stated did. It
+  raises `LookupError` for a document that is not stored. Stores gain a `mentions.document_id` column on open, and the
+  API and exports give it for each `context` mention.
 
 ## 0.1.31 (2026-11-27)
 
