@@ -445,28 +445,29 @@ def _guess(kind: str, name: str, values: list[str]) -> str:
     if kind in ("email", "url", "domain"):
         return f'Identity(Entity, "{kind}")'
     if kind == "id":
-        return f'Identity(Entity, "{name}")'
+        return f"Identity(Entity, {json.dumps(name)})"
     if kind == "text":
         return "Text()"
     if kind == "date":
         return "when"
-    return f'"... {{{name}}} ..."'
+    return json.dumps(f"... {{{name}}} ...")
 
 
 def starter_class(name: str, columns: list[dict[str, Any]]) -> str:
-    """Python for a parser class that starts from the guessed roles. Entity classes and templates need a person."""
+    """Python for a parser class that starts from the guessed roles. Entity classes and templates need a person.
+    Each name from the file is a JSON string, which is also Python, so a newline in a header cannot end its line."""
     when = next((c["column"] for c in columns if c["role"] == "when"), None)
     key = next((c["column"] for c in columns if c["role"].startswith("Identity")), None)
     lines = [f"class {name}(StructuredDocument):", '    """Describe what one row of this file is."""', ""]
     if key:
-        lines.append(f'    key = "{key}"')
+        lines.append(f"    key = {json.dumps(key)}")
     if when:
-        lines.append(f'    when = "{when}"')
+        lines.append(f"    when = {json.dumps(when)}")
     lines.append("    columns = {")
     for column in columns:
         if column["role"] == "when":
             continue
-        lines.append(f'        "{column["column"]}": {column["role"]},  # {column["type"]}, e.g. '
+        lines.append(f'        {json.dumps(column["column"])}: {column["role"]},  # {column["type"]}, e.g. '
                      f'{(column["samples"] or [""])[0][:40]!r}')
     lines.append("    }")
     return "\n".join(lines)

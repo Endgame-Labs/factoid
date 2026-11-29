@@ -167,6 +167,13 @@ def test_a_documents_values_reach_its_prompts_only_as_data(make_app, fake):
     assert "Score every question" in _details(prompts[0])["situation"]
 
 
+def test_the_data_line_keeps_a_zero_or_a_false_and_leaves_out_what_is_empty():
+    from factoid.templates import as_data
+
+    values = {"open_disputes": 0, "renewed": False, "title": "", "about": [], "context": {}, "situation": None}
+    assert as_data(values) == '{"open_disputes": 0, "renewed": false}' and as_data({"title": None}) == ""
+
+
 def test_names_reach_the_decision_model_only_as_data(make_app, fake):
     app = build(make_app, fake)
     Company.create("Acme Works")  # close to the name below, so the link question is asked about it

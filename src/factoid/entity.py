@@ -66,17 +66,17 @@ class Entity(Registered, ModelCalls):
     discovery_guidance: ClassVar[str] = ""
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
-        try:  # checked before the class is registered, as a template error is
-            cls._link_wording("E0")
-        except jinja2.UndefinedError as err:
-            raise ValueError(f"{cls.__name__}.link_question: {err}. It gets only `key`, the candidate's key in the "
-                             "state, which holds the names: write it as \"Is the mention the same company as "
-                             "candidate {{ key }}?\"") from None
+        cls._link_wording("E0")  # checked before the class is registered, as a template error is
         super().__init_subclass__(**kwargs)
 
     @classmethod
     def _link_wording(cls, key: str) -> str:
-        return render(cls.link_question, key=key).strip()
+        try:  # also when asked, for wording set on the class after it was defined
+            return render(cls.link_question, key=key).strip()
+        except jinja2.UndefinedError as err:
+            raise ValueError(f"{cls.__name__}.link_question: {err}. It gets only `key`, the candidate's key in the "
+                             "state, which holds the names: write it as \"Is the mention the same company as "
+                             "candidate {{ key }}?\"") from None
 
     def __init__(self, name: str, *, id: str | None = None, kind: str | None = None,
                  aliases: list[str] | None = None, props: dict[str, Any] | None = None):
