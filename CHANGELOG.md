@@ -18,14 +18,15 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   them, and makes a new entity otherwise. A structured `Identity` cell follows the same rule. A mention with no keys is
   still linked by exact name. A name in a document's facts links to that document's own context entity.
 - **A retract undoes what the fact did.** Retracting a fact that had superseded, ended, or corrected another left the
-  older fact retired, so nothing current was left. Now `fact.retract(reason)`, and keeping the other side of a
-  contradiction, restore each fact the retracted one changed, with the end date it had, unless a fact that is not
-  retracted still does. The retracted fact's open contradictions are settled, so the other side no longer stays
-  `contradicted` with no open pair. A contradiction the retracted fact settled as new evidence is open again.
+  older fact retired, so nothing current was left. Now `fact.retract(reason)` and `--keep` bring back each fact that
+  the retracted one changed, with the end date it had. A fact stays retired while a fact that is not retracted still
+  holds it. A fact from an older version of its document stays retired too. The retracted fact's open contradictions
+  are settled, with `fact.settled` events that say `how: retracted`. A contradiction that a now retracted fact settled
+  as new evidence is open again, with a `fact.contradicted` event on each side. The retract and its undo are one
+  transaction. The undo runs no project code, so a `restore` override and its hooks do not hear it.
   `fact.superseded` and `fact.ended` events gain `previous_valid_until`, and a restore writes `fact.restored` and
-  `fact.updated` events, which exports pick up.
-- **An undo runs no project code.** It restores a fact through the store, with the reason on its `fact.restored`
-  event, so a project's `restore` override and its `before_restore` and `after_restore` hooks do not run then.
+  `fact.updated` events, which exports pick up. A fact retired before this version keeps its end date when it comes
+  back, and a retract made before the upgrade is not undone.
 - **A fact stands while any document states it.** Each document that states a fact is a witness, with its own quotes and
   `context` links. A document's new version takes off only its own quotes and links, and a fact is `replaced` only when
   no document quotes it. If its own document leaves, the witness Factoid read first owns it, with that document's date.

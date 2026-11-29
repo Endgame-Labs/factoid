@@ -558,13 +558,14 @@ class Fact(Registered, ModelCalls):
         self._trait_hooks("after_contradict", other)
 
     def retract(self, reason: str = "") -> None:
-        """Take this fact back. If it still stood, what it did is undone."""
+        """Take this fact back. If it still stood, what it did is undone, in the same transaction."""
         app = current()
-        row = app.store.fact_row(self.id)
-        app.store.set_status(self.id, "retracted", "retracted", reason=reason)
+        with app.store.tx():
+            row = app.store.fact_row(self.id)
+            app.store.set_status(self.id, "retracted", "retracted", reason=reason)
+            if row is not None and row["status"] in ("current", "contradicted"):
+                app._undo_changes(self.id)
         self.status = "retracted"
-        if row is not None and row["status"] in ("current", "contradicted"):
-            app._undo_changes(self.id)
 
     def restore(self) -> None:
         current().store.set_status(self.id, "current", "restored")
