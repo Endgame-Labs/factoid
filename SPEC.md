@@ -2096,12 +2096,4 @@ All dates are 2026-11-13 unless noted.
      or `entity` fails there, before any document is stored or any model is paid. In the amendments_fresh runs, the
      first wording ("Is the mention the same thing as candidate E0?", "Is fact F1 about the entity?") accepted about a
      quarter fewer links than main and up to half more claims, and `linking` recall fell from 9 of 12 to 8 of 12. Both
-     questions now name the state fields they compare. In one run with that wording, claims fell back to main's level
-     (90, against 86 and 91), `linking` recall rose to 10 of 12 with no false link, and links fell to 12, against 23 and
-     26. Main's extra links were almost all between things of different kinds. Its words asked whether the mention was
-     "the same {kind}" as the candidate, with the candidate's kind, and that let them through. A few were right, such as
-     a film's title the extractor called a product. Most were not, such as a court and its state, a department and its
-     company, or a product and the film it is made from. The question about a replaced section, without the section's
-     label in its words, put four facts that the eval says still hold over the bar in two of five runs, against none in
-     main's two. It now names its fields too: "The section in `section` was replaced as a whole. Does new fact N1
-     replace what `old_fact` says: ...?" That wording is not yet measured.
+     questions now name the state fields they compare. That wording is not yet measured.
