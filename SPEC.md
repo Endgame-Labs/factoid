@@ -487,9 +487,11 @@ class CallTranscript(ProseDocument):
 - A decision question names what it asks about by its key in the state, such as candidate `E0`. It never puts a name,
   a mention's text, or a section's label into its own words. The state holds them.
 - A generation prompt shows a document's title, `context()` values, what it is about, and a chunk's situation as one
-  line of JSON that it calls data. JSON escapes quotes and control characters, and U+2028, U+2029, and U+0085 are
-  escaped too, so no value can end the line. The `struct parser` prompt shows the file, its columns, and its first
-  rows the same way, one line each, and its starting class writes each name as a JSON string, which is also Python.
+  line of JSON that it calls data. The repair prompt puts the fact it repairs in that line too. JSON escapes quotes
+  and control characters, and U+2028, U+2029, and U+0085 are escaped too, so no value can end the line. A keyword an
+  `extract` override passes wins over one the step sets. The `struct parser` prompt shows the file, its columns, and
+  its first rows the same way, one line each, and its starting class writes each name as a JSON string, which is also
+  Python.
 - A project's `link_question` is rendered when its class is defined, with only `key`, so wording that uses another
   field fails then, naming the class. Wording set on the class later fails the same way when it is first asked.
 
