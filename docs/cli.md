@@ -46,7 +46,8 @@ factoid entities split ENTITY --facts IDS --name NAME [--key k=v]     # move cho
   skipped. `--again` ingests it anyway. Re-ingesting a changed document keeps its old text as a revision. Its old facts
   stay current until the new version's facts are saved. A new fact that says what an old one said takes the old fact's
   id (the same sentence, a close match, or the decision model's "duplicate"). An old fact that the new version changes
-  or no longer states becomes `replaced`. This is separate from `retracted`, which a person sets. `--fresh` calls the
+  or no longer states becomes `replaced`, unless another document still states it: then only this document's quotes
+  come off. This is separate from `retracted`, which a person sets. `--fresh` calls the
   models even when an identical request is cached. Output ends with model calls, tokens, calls replayed from
   `.factoid/calls.db`, and whether any saved answers came from a different version of Factoid.
 - After `ingest`, a line counts model calls and input tokens by step (`evaluate`, `assess`, `link`, `resolve`,

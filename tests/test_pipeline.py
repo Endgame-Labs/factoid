@@ -740,6 +740,20 @@ def test_a_duplicate_confirms_the_stored_fact(make_app, fake):
     assert app.stats()["facts"] == {"current": 1}
 
 
+def test_a_restatement_from_another_document_confirms_the_stored_fact(make_app, fake):
+    from factoid.fact_evals import QUESTIONS
+
+    app = build(make_app, fake)
+    _answer(fake, "duplicate", "$1M", "$1M")
+    inner = fake.noul
+    fake.noul = lambda q, s: (0.02 if q is QUESTIONS["distinct"] and s["fact"] in
+                              {f["text"] for f in s["similar_stored_facts"]} else inner(q, s))
+    first = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    second = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-06-01T00:00:00Z", "b.txt")
+    assert (second.facts, second.rejected, second.duplicates) == ([], [], 1)
+    assert {q["document_id"] for q in app.store.quotes(first.id)} == {first.document_id, second.document.id}
+
+
 def test_a_correction_was_never_true(make_app, fake):
     app = build(make_app, fake)
     _answer(fake, "corrects", "$2M", "$1M")
@@ -794,6 +808,34 @@ def test_a_fact_stays_retired_while_another_fact_holds_it(make_app, fake):
     three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-06-01T00:00:00Z", "c.txt").facts[0]
     Fact.get(three.id).supersede(Fact.get(old.id))  # as when two documents are read at once, while $1M stood
     Fact.get(three.id).retract("c.txt was a draft")
+    assert Fact.get(old.id).status == "superseded"
+    Fact.get(two.id).retract("b.txt was a draft")
+    assert Fact.get(old.id).status == "current"
+
+
+def test_withdrawing_a_document_takes_back_what_only_it_stated(make_app, fake):
+    app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    draft = _cap(app, "Vega's liability to Orion is capped at $2M.\n\nVega will deliver monthly to Orion.",
+                 "2025-06-01T00:00:00Z", "b.txt")
+    raised, monthly = draft.facts
+    _answer(fake, "duplicate", "monthly", "monthly")
+    memo = _cap(app, "Vega will deliver monthly to Orion.", "2025-07-01T00:00:00Z", "c.txt")
+    assert memo.duplicates == 1
+    assert app.withdraw_document(draft.document.id, reason="b.txt was a draft") == [raised.id]
+    assert [Fact.get(f.id).status for f in (old, raised, monthly)] == ["current", "replaced", "current"]
+    monthly = Fact.get(monthly.id)
+    assert monthly.document_id == memo.document.id and {q.document_id for q in monthly.quotes} == {memo.document.id}
+    assert Fact.get(raised.id).quotes == [] and Fact.get(old.id).valid_until is None
+
+
+def test_a_fact_no_document_states_no_longer_holds_what_it_changed(make_app, fake):
+    app = build(make_app, fake)
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    two = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-06-01T00:00:00Z", "c.txt").facts[0]
+    Fact.get(three.id).supersede(Fact.get(old.id))  # as when two documents are read at once, while $1M stood
+    app.withdraw_document(three.document_id)
     assert Fact.get(old.id).status == "superseded"
     Fact.get(two.id).retract("b.txt was a draft")
     assert Fact.get(old.id).status == "current"

@@ -54,7 +54,7 @@ create table if not exists quotes (
 create index if not exists quotes_fact on quotes(fact_id);
 create table if not exists mentions (
     fact_id text not null, text text not null, kind text, role text not null default 'about', entity_id text,
-    method text, confidence real
+    method text, confidence real, document_id text
 );
 create index if not exists mentions_fact on mentions(fact_id);
 create index if not exists mentions_entity on mentions(entity_id);
@@ -84,7 +84,7 @@ STANDING = "('current', 'contradicted')"
 
 _QUOTE_COLUMNS = ("fact_id", "document_id", "passage_n", "start", '"end"', "text", "speaker", "said_at", "section",
                   "attrs", "text_hash")
-_MENTION_COLUMNS = ("fact_id", "text", "kind", "role", "entity_id", "method", "confidence")
+_MENTION_COLUMNS = ("fact_id", "text", "kind", "role", "entity_id", "method", "confidence", "document_id")
 
 
 def _now() -> str:
@@ -123,6 +123,8 @@ class Store:
             self.db.execute("alter table quotes add column attrs text")
         if "text_hash" not in columns:  # stores made before quotes carried a hash of their text
             self.db.execute("alter table quotes add column text_hash text")
+        if "document_id" not in {row[1] for row in self.db.execute("pragma table_info(mentions)")}:
+            self.db.execute("alter table mentions add column document_id text")  # stores made before witnesses
         if "revision" not in {row[1] for row in self.db.execute("pragma table_info(facts)")}:
             self.db.execute("alter table facts add column revision integer")  # stores made before revisions
         self.db.commit()
@@ -289,8 +291,8 @@ class Store:
         return {row["text"]: row["id"] for row in rows}
 
     def replace_fact(self, fact_id: str, by: str | None, reason: str) -> None:
-        """A newer version of the fact's document no longer states it: changed (`by` the fact that says it now) or
-        dropped. Apart from `retracted`, which a person sets."""
+        """No document states the fact any more: a newer version of its document changed it (`by` the fact that says
+        it now) or dropped it, or its documents were withdrawn. Apart from `retracted`, which a person sets."""
         with self.tx() as db:
             db.execute("update facts set status = 'replaced', updated_at = ? where id = ?", (_now(), fact_id))
             self.event(db, "fact.replaced", fact_id, reason=reason, **({"by": by} if by else {}))
@@ -301,7 +303,12 @@ class Store:
     # -- facts ----------------------------------------------------------------------------------------------
 
     def save_fact(self, row: dict[str, Any], quotes: list[dict[str, Any]], mentions: list[dict[str, Any]]) -> None:
+        """Save a fact. A re-save replaces the quotes and mentions of the documents it carries, its own included, and
+        keeps those other documents gave. A mention with no `document_id` counts as its own document's."""
         stamp = _now()
+        documents = sorted({row["document_id"], *(q["document_id"] for q in quotes),
+                            *(m["document_id"] for m in mentions if m.get("document_id"))})
+        marks = _marks(len(documents))
         with self.tx() as db:
             before = db.execute("select created_at from facts where id = ?", (row["id"],)).fetchone()
             self._replace(
@@ -319,13 +326,14 @@ class Store:
             )
             db.execute("update facts set revision = (select count(*) from revisions where document_id = ?) "
                        "where id = ?", (row["document_id"], row["id"]))
-            db.execute("delete from quotes where fact_id = ?", (row["id"],))
-            db.execute("delete from mentions where fact_id = ?", (row["id"],))
+            db.execute(f"delete from quotes where fact_id = ? and document_id in ({marks})", (row["id"], *documents))
+            db.execute(f"delete from mentions where fact_id = ? and (document_id is null or document_id in ({marks}))",
+                       (row["id"], *documents))
             self._write_quotes(db, row["id"], quotes)
             db.executemany(
                 f"insert into mentions ({', '.join(_MENTION_COLUMNS)}) values ({_marks(len(_MENTION_COLUMNS))})",
                 [(row["id"], m["text"], m.get("kind"), m.get("role", "about"), m.get("entity_id"), m.get("method"),
-                  m.get("confidence")) for m in mentions],
+                  m.get("confidence"), m.get("document_id")) for m in mentions],
             )
             restated = row.get("restated")
             self.event(db, "fact.restated" if restated else "fact.added", row["id"], text=row["text"],
@@ -352,14 +360,45 @@ class Store:
 
     def add_mentions(self, mentions: list[dict[str, Any]]) -> None:
         """Add linked mentions to stored facts (each dict has `fact_id`, `text`, `kind`, `role`, `entity_id`,
-        `method`, and `confidence`), with an `entity.linked` event each, in one transaction."""
+        `method`, `confidence`, and, for a `context` mention, the `document_id` that gave it), with an `entity.linked`
+        event each, in one transaction."""
         with self.tx() as db:
             for m in mentions:
                 db.execute(
                     f"insert into mentions ({', '.join(_MENTION_COLUMNS)}) values ({_marks(len(_MENTION_COLUMNS))})",
                     (m["fact_id"], m["text"], m.get("kind"), m.get("role", "about"), m["entity_id"], m.get("method"),
-                     m.get("confidence")))
+                     m.get("confidence"), m.get("document_id")))
                 self.event(db, "entity.linked", m["entity_id"], fact=m["fact_id"], method=m.get("method"))
+
+    def facts_quoting(self, document_id: str) -> list[Any]:
+        """The id, owning document, and status of each fact a document quotes, in the order the facts were saved."""
+        return self.query("select id, document_id, status from facts where id in "
+                          "(select fact_id from quotes where document_id = ?) order by rowid", (document_id,))
+
+    def withdraw(self, fact_id: str, document_id: str, reason: str) -> list[str]:
+        """Take a document's quotes and `context` mentions off a fact, with a `fact.updated` event. Returns the
+        documents that still quote it, in the order their quotes were saved. When the fact's own document left and
+        others remain, the first of them owns it now, with the chunk that holds its first quote."""
+        with self.tx() as db:
+            db.execute("delete from quotes where fact_id = ? and document_id = ?", (fact_id, document_id))
+            db.execute("delete from mentions where fact_id = ? and document_id = ?", (fact_id, document_id))
+            left = db.execute("select document_id, passage_n from quotes where fact_id = ? order by rowid",
+                              (fact_id,)).fetchall()
+            owner = db.execute("select document_id from facts where id = ?", (fact_id,)).fetchone()
+            moved: dict[str, Any] = {}
+            if left and owner is not None and owner["document_id"] == document_id:
+                first = left[0]
+                chunk = db.execute("select id from chunks where document_id = ? and first_passage <= ? and "
+                                   "last_passage >= ? order by n", (first["document_id"], first["passage_n"],
+                                                                    first["passage_n"])).fetchone()
+                revision = db.execute("select count(*) as n from revisions where document_id = ?",
+                                      (first["document_id"],)).fetchone()["n"]
+                moved = {"document_id": first["document_id"], "chunk_id": chunk["id"] if chunk else None,
+                         "revision": revision}
+                db.execute("update facts set document_id = ?, chunk_id = ?, revision = ?, updated_at = ? where id = ?",
+                           (*moved.values(), _now(), fact_id))
+            self.event(db, "fact.updated", fact_id, withdrawn=document_id, reason=reason, **moved)
+        return list(dict.fromkeys(r["document_id"] for r in left))
 
     def set_status(self, fact_id: str, status: str, event: str, **data: Any) -> None:
         with self.tx() as db:

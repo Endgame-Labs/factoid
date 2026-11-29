@@ -15,6 +15,13 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   retracted still does. The retracted fact's open contradictions are settled, so the other side no longer stays
   `contradicted` with no open pair. `fact.superseded` and `fact.ended` events gain `previous_valid_until`, and a
   restore writes `fact.restored` and `fact.updated` events, which exports pick up.
+- **A fact stands while any document states it.** Each document that states a fact is a witness, with its own quotes
+  and `context` links. A document's new version takes off only its own quotes and links, and a fact is `replaced` only
+  when no document quotes it. If its own document leaves, the earliest remaining witness owns it. A re-save keeps
+  other documents' quotes, and a confirming document's new version no longer piles up quotes. The `distinct` fact eval
+  now compares a fact only with its own document's facts, so a repeat from another document goes to resolve and
+  confirms the stored fact instead of being dropped. New `app.withdraw_document(document_id, reason="")` takes a
+  document back, and undoes what a fact only it stated did. Stores gain a `mentions.document_id` column on open.
 
 ## 0.1.31 (2026-11-27)
 

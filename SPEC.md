@@ -741,6 +741,28 @@ work and needs evals before any claim about its quality.
 - Not undone: facts that arrived while the restored fact was retired are not compared with it again, as with
   `--keep both`, and a contradiction that the retracted fact settled as new evidence stays settled.
 
+**Proposed** (decision 152): **a fact stands while any document states it.**
+
+- Each document that states a fact is a witness. Its quotes and the `context` mentions it gave are its own, and a
+  `context` mention records the document that gave it. Mentions from extraction, linking, and claims describe the
+  claim and stay with the fact.
+- The `distinct` fact eval lists only facts from the fact's own document. A restatement from another document goes on
+  to resolve, where "duplicate" confirms the stored fact, so the second document leaves its quote and its context and
+  restarts the clock (decision 52).
+- A new version of a document takes its own quotes and context off a fact it no longer states. The fact is `replaced`
+  only when no other document quotes it. If the fact's own document leaves, the earliest remaining witness owns it.
+- A new version that changes a fact another document still states does not replace it. Resolve's answer applies, as
+  for any stored fact, so the new fact supersedes, ends, corrects, or contradicts it.
+- A new version that confirms a fact again swaps its old quotes and context for the new ones, so they do not pile up.
+  A re-save of one document keeps the quotes and context other documents gave.
+- `withdraw_document(document_id, reason="")` takes a document back, and its quotes and context leave every fact. A
+  fact that still stood and that no other document quotes becomes `replaced`, and what it superseded, ended, or
+  corrected is restored by decision 151's rule. A fact that no document quotes no longer holds another fact retired.
+  A retract still judges the claim, for every document.
+- Not changed: keyed structured tables update their rows in place, so a confirmation from one still adds to its old
+  quotes. A new version that drops a claim's last witness replaces it as before, and restores nothing. A
+  confirmation still writes no event. A withdrawn document stays stored, and its chunks stay in chunk search.
+
 **Proposed: freshness weighting in search.**
 
 - From a fact's validity distribution (see "Time on a fact"), Factoid computes the probability the fact is still
@@ -1329,6 +1351,11 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   corrected that still has that status is restored, unless a fact that is not retracted still holds it there. The
   restored fact gets a `fact.restored` event that names the retracted fact, and gets back the `valid_until` that
   `fact.superseded` and `fact.ended` events now record as `previous_valid_until`.
+- **Witnesses** (decision 152, Proposed). `mentions.document_id` names the document that gave a `context` mention;
+  stores made before it get the column empty, and their `context` mentions stay with the fact like the claim's own.
+  `store.withdraw` takes one document's quotes and context off a fact and hands the fact to the earliest remaining
+  witness, with the chunk that holds its first quote. `store.save_fact` replaces only the rows of the documents it
+  saves. `_similar_facts` filters the index by `document_id`, so `distinct` sees only the fact's own document.
 - **A passed deadline** (Open in "Time on a fact") is scored as one half in validity until it is decided.
 - **Extraction never drops a chunk silently.** An answer that is cut off or malformed is retried as two half chunks.
   Before this, about 1% of chunks were lost, and with them clauses such as a governing-law section.
@@ -1962,4 +1989,18 @@ All dates are 2026-11-13 unless noted.
      replaced it holds the value too. `supersede` and `end` record the `valid_until` they overwrite, a first step
      toward section 10's proposal that an event stores the state it replaced. Facts retired before this have no record
      and come back with no end date. No new column and no model calls.
+152. Proposed (2026-11-29): a fact stands while any document states it ("Resolving"). A merged fact kept one
+     `document_id`, and its life followed that document alone. When the owner's new version dropped the claim, the fact
+     was `replaced` while another document still stated it. When a confirming document's new version dropped it, that
+     document's old quote stayed, and when it restated it, its quotes piled up. A re-save of the owner wiped every other
+     document's quotes and context. Many cross-document repeats never merged at all: the `distinct` fact eval listed
+     other documents' facts and dropped the repeat whole, so the second document left no quote, context, or clock
+     restart. The committed scorecards count 48 such drops on NBA, up to 7 per legal suite, and 1 on MediaSum, and they
+     do not count resolve's duplicates, so the split is unmeasured. Now each document is a witness: its quotes and the
+     `context` mentions it gave come and go with it, a fact is `replaced` only when no document quotes it, and
+     `distinct` judges repeats within one document while resolve judges the rest. This reverses 0.1.30's choice that
+     `distinct` still sees three facts from other documents while a document is revised. `withdraw_document` takes a
+     document back, and a fact it alone stated is undone as decision 151 undoes a retracted one. One new column,
+     `mentions.document_id`. Not yet measured on real models: how many repeats now reach resolve and merge, and how many
+     resolve keeps as new facts.
 

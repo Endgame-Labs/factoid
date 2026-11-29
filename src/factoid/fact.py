@@ -71,6 +71,7 @@ class Mention:
     confidence: float | None = None
     keys: dict[str, str] = field(default_factory=dict)
     aliases: list[str] = field(default_factory=list)  # other names the source uses for the same thing
+    document_id: str | None = None  # the document that gave a `context` mention; other mentions are the claim's own
 
 
 RESOLVE_ANSWERS: dict[str, str] = {

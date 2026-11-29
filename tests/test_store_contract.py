@@ -190,6 +190,29 @@ def test_facts_save_with_quotes_mentions_and_events(store):
     assert [m["entity_id"] for m in store.mentions_of(["f1", "nope"])] == ["e1"]
 
 
+def test_a_documents_quotes_and_context_belong_to_it(store):
+    _doc(store)
+    _doc(store, "doc_2")
+    _entity(store, "e1", "Vega")
+    _entity(store, "e2", "Lyra")
+    _fact(store, "f1", "Vega pays Orion.", entities=["e1"])
+    witness = {"document_id": "doc_2", "passage_n": 1, "start": 17, "end": 29, "text": "Orion ships."}
+    store.add_quotes("f1", [witness])
+    store.add_mentions([{"fact_id": "f1", "text": "Lyra", "role": "context", "entity_id": "e2", "method": "context",
+                         "document_id": "doc_2"}])
+    _fact(store, "f1", "Vega pays Orion.", entities=["e1"], restated="new version")  # doc_1's own rows only
+    assert [q["document_id"] for q in store.quotes_of(["f1"])] == ["doc_2", "doc_1", "doc_1"]
+    assert [(m["entity_id"], m["document_id"]) for m in store.mentions("f1")] == [("e2", "doc_2"), ("e1", None)]
+    assert [r["id"] for r in store.facts_quoting("doc_2")] == ["f1"]
+    assert store.withdraw("f1", "doc_1", "withdrawn") == ["doc_2"]
+    row = store.fact_row("f1")
+    assert (row["document_id"], row["chunk_id"], row["revision"]) == ("doc_2", "doc_2_c0", 0)
+    assert json.loads(store.events_for("f1")[-1]["data"]) == {
+        "withdrawn": "doc_1", "reason": "withdrawn", "document_id": "doc_2", "chunk_id": "doc_2_c0", "revision": 0}
+    assert store.withdraw("f1", "doc_2", "withdrawn") == [] and store.fact_row("f1")["document_id"] == "doc_2"
+    assert store.quotes("f1") == [] and [m["entity_id"] for m in store.mentions("f1")] == ["e1"]
+
+
 def test_status_fields_relations_and_replacement(store):
     _doc(store)
     for i in range(3):

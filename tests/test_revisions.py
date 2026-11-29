@@ -1,9 +1,9 @@
 import json
 
 import pytest
-from test_pipeline import Contract, build
+from test_pipeline import Company, Contract, _answer, build
 
-from factoid import Fact
+from factoid import Fact, Mention
 from factoid.fact_evals import QUESTIONS
 
 META = {"signed_at": "2025-03-01T00:00:00Z"}
@@ -88,23 +88,65 @@ def test_the_judge_says_what_changed_and_what_is_restated(make_app, fake):
     assert app.store.events_for(old_assign.id)[-1]["type"] == "fact.restated"
 
 
-def test_a_revision_still_compares_its_facts_with_other_documents(make_app, fake):
+class Note(Contract):
+    """A note about one or more accounts, named in its metadata."""
+
+    def context_entities(self):
+        return [Mention(name, kind="Company", keys={"crm_id": name}) for name in self.metadata["about"]]
+
+
+PLAN = "Vega will send Orion a pilot plan by 10 November 2026."
+
+
+def _note(app, text, uri, about):
+    return app.ingest_text(text, document_type=Note, uri=uri, metadata={**META, "about": about})
+
+
+def _about(app, name, fact_id):
+    """Whether the fact reaches the account through its links and through search."""
+    account = Company.get(app.store.entity_by_key("crm_id", name))
+    return (fact_id in {f.id for f in account.facts()},
+            fact_id in {h.fact.id for h in app.search_facts("pilot plan", about=account)})
+
+
+def _witnesses(app, fact_id):
+    return [app.store.document_row(q["document_id"])["uri"] for q in app.store.quotes(fact_id)]
+
+
+def test_a_fact_stands_while_another_document_states_it(make_app, fake):
     app = build(make_app, fake)
-    more = ["Vega will deliver monthly to Orion.", "Orion will pay Vega within 30 days of each delivery."]
-    first = _ingest(app, "\n\n".join([CAP, ASSIGN, *more]))
-    other = app.ingest_text(CAP.replace("$1M", "$2M"), document_type=Contract, metadata=META, uri="other.txt").facts[0]
-    old = {f.id for f in first.facts}
-    assert len(old) > 3  # more old facts than the distinct check's three neighbours
-    hybrid = app.index.hybrid
+    app.document_classes.append(Note)
+    _answer(fake, "duplicate", "pilot plan", "pilot plan")
+    fact = _note(app, PLAN + "\n\n" + ASSIGN, "call.txt", ["A", "C"]).facts[0]
+    _note(app, PLAN, "email.txt", ["A", "B"])
+    _note(app, PLAN + "\n\n" + CAP, "call.txt", ["A", "C"])  # restated: the email's quote and links stay
+    assert sorted(_witnesses(app, fact.id)) == ["call.txt", "email.txt"] and _about(app, "B", fact.id) == (True, True)
+    _note(app, CAP, "call.txt", ["A", "C"])  # the call no longer states it, and the email still does
+    stored = Fact.get(fact.id)
+    assert stored.status == "current" and app.store.document_row(stored.document_id)["uri"] == "email.txt"
+    assert _witnesses(app, fact.id) == ["email.txt"]
+    assert [_about(app, name, fact.id) for name in "ABC"] == [(True, True), (True, True), (False, False)]
 
-    def old_facts_first(namespace, text, vector, top_k, filters=None):  # the revised document's old facts rank first
-        hits = hybrid(namespace, text, vector, 100, filters)
-        return sorted(hits, key=lambda h: h[0] not in old)[:top_k]
 
-    app.index.hybrid = old_facts_first
-    seen = []
-    inner = fake.noul
-    fake.noul = lambda q, s: (seen.append([f["text"] for f in s["similar_stored_facts"]]) or inner(q, s)
-                              if q is QUESTIONS["distinct"] else inner(q, s))
-    _ingest(app, "\n\n".join([CAP, ASSIGN.replace("written consent", "signed consent"), *more]))
-    assert other.text in {text for texts in seen for text in texts}
+def test_a_new_version_supersedes_a_fact_another_document_still_states(make_app, fake):
+    app = build(make_app, fake)
+    app.document_classes.append(Note)
+    _answer(fake, "duplicate", "pilot plan", "pilot plan")
+    fact = _note(app, PLAN, "call.txt", ["A"]).facts[0]
+    _note(app, PLAN, "email.txt", ["B"])
+    _answer(fake, "supersedes", "20 November", "10 November")
+    _note(app, PLAN.replace("10 November", "20 November"), "call.txt", ["A"])
+    assert Fact.get(fact.id).status == "superseded" and _witnesses(app, fact.id) == ["email.txt"]
+
+
+def test_a_documents_new_version_replaces_its_own_quotes_on_a_fact_it_confirmed(make_app, fake):
+    app = build(make_app, fake)
+    app.document_classes.append(Note)
+    _answer(fake, "duplicate", "pilot plan", "pilot plan")
+    fact = _note(app, PLAN, "call.txt", ["A"]).facts[0]
+    _note(app, PLAN, "email.txt", ["B"])
+    _note(app, PLAN + "\n\n" + CAP, "email.txt", ["B"])
+    assert sorted(_witnesses(app, fact.id)) == ["call.txt", "email.txt"]  # one quote each, not a pile
+    _note(app, CAP, "email.txt", ["B"])
+    assert Fact.get(fact.id).status == "current" and _witnesses(app, fact.id) == ["call.txt"]
+    assert _about(app, "B", fact.id) == (False, False)

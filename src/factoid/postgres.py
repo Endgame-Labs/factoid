@@ -69,9 +69,10 @@ create index if not exists quotes_fact on quotes(fact_id);
 alter table quotes add column if not exists text_hash {_T};
 create table if not exists mentions (
     fact_id {_T} not null, text {_T} not null, kind {_T}, role {_T} not null default 'about', entity_id {_T},
-    method {_T}, confidence double precision, rowid bigint generated always as identity
+    method {_T}, confidence double precision, rowid bigint generated always as identity, document_id {_T}
 );
 create index if not exists mentions_fact on mentions(fact_id);
+alter table mentions add column if not exists document_id {_T};
 create index if not exists mentions_entity on mentions(entity_id);
 create table if not exists entities (
     id {_T} primary key, class {_T} not null, kind {_T}, name {_T} not null, aliases {_T} not null default '[]',
