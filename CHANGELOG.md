@@ -2,6 +2,15 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
+## Unreleased
+
+- **A retract undoes what the fact did.** Retracting a fact that had superseded, ended, or corrected another left the
+  older fact retired, so nothing current was left. Now `fact.retract(reason)`, and keeping the other side of a
+  contradiction, restore each fact the retracted one changed, with the end date it had, unless a fact that is not
+  retracted still does. The retracted fact's open contradictions are settled, so the other side no longer stays
+  `contradicted` with no open pair. `fact.superseded` and `fact.ended` events gain `previous_valid_until`, and a
+  restore writes `fact.restored` and `fact.updated` events, which exports pick up.
+
 ## 0.1.31 (2026-11-27)
 
 - **`ModelError` carries the HTTP status.** `status` is the status of the last response, or `None` when there was

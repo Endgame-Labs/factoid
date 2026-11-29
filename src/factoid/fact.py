@@ -528,7 +528,8 @@ class Fact(Registered, ModelCalls):
         app = current()
         until = self.valid_from or self.source_datetime
         app.store.set_fields(older.id, valid_until=format_datetime(until) if until else None)
-        app.store.set_status(older.id, "superseded", "superseded", by=self.id)
+        app.store.set_status(older.id, "superseded", "superseded", by=self.id,
+                             previous_valid_until=_fmt(older.valid_until))
         app.store.relate(self.id, older.id, "supersedes")
         self._trait_hooks("after_supersede", older)
 
@@ -536,7 +537,7 @@ class Fact(Registered, ModelCalls):
         app = current()
         until = self.valid_from or self.source_datetime
         app.store.set_fields(older.id, valid_until=format_datetime(until) if until else None)
-        app.store.set_status(older.id, "ended", "ended", by=self.id)
+        app.store.set_status(older.id, "ended", "ended", by=self.id, previous_valid_until=_fmt(older.valid_until))
         app.store.relate(self.id, older.id, "ends")
         self._trait_hooks("after_end", older)
 
@@ -554,11 +555,16 @@ class Fact(Registered, ModelCalls):
         self._trait_hooks("after_contradict", other)
 
     def retract(self, reason: str = "") -> None:
-        current().store.set_status(self.id, "retracted", "retracted", reason=reason)
+        """Take this fact back. If it still stood, what it did is undone (`Factoid.undo_retracted`)."""
+        app = current()
+        row = app.store.fact_row(self.id)
+        app.store.set_status(self.id, "retracted", "retracted", reason=reason)
         self.status = "retracted"
+        if row is not None and row["status"] in ("current", "contradicted"):
+            app.undo_retracted(self.id)
 
-    def restore(self) -> None:
-        current().store.set_status(self.id, "current", "restored")
+    def restore(self, reason: str = "") -> None:
+        current().store.set_status(self.id, "current", "restored", **({"reason": reason} if reason else {}))
         self.status = "current"
 
     def _trait_hooks(self, name: str, other: Fact) -> None:

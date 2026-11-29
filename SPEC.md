@@ -726,6 +726,21 @@ work and needs evals before any claim about its quality.
   contradicting facts in full and the ids of the rest. Set per search: `contradictions=3` (the default count is a
   proposal), `contradictions=0` for ids only, or `contradictions=False` to leave them out.
 
+**Proposed** (decision 151): **a retract undoes what the fact did.**
+
+- A person retracts a fact with `fact.retract(reason)`, or by keeping the other side of a contradiction. If the fact
+  still stood (current or contradicted), each fact it superseded, ended, or corrected goes back to `current`, with the
+  end date it had, unless a fact that is not retracted still supersedes, ends, or corrects it. This is the rule
+  settling uses: a side goes back to `current` unless another open contradiction holds it.
+- Only a fact that still has the status the change gave it comes back. A fact a person retracted stays retracted. A
+  `replaced` fact never comes back, because a document's new version says what the document states, not whether the
+  fact is true.
+- A retracted fact that no longer stood restores nothing. The fact that retired it holds the value now.
+- The retracted fact's open contradictions are settled, so each other side goes back to `current` unless another open
+  contradiction holds it.
+- Not undone: facts that arrived while the restored fact was retired are not compared with it again, as with
+  `--keep both`, and a contradiction that the retracted fact settled as new evidence stays settled.
+
 **Proposed: freshness weighting in search.**
 
 - From a fact's validity distribution (see "Time on a fact"), Factoid computes the probability the fact is still
@@ -1307,6 +1322,11 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
 - **`situate`:** the setting `situate = True` runs the built-in step (`situate_chunk`); a method named `situate` on a
   class replaces it.
 - **A duplicate** adds its quotes to the stored fact, which restarts its clock, and writes no event.
+- **A retract undoes what the fact did** (decision 151, Proposed). When `Fact.retract` or `--keep` retracts a fact
+  that still stood, its open contradictions are settled with `how: retracted`, and each fact it superseded, ended, or
+  corrected that still has that status is restored, unless a fact that is not retracted still holds it there. The
+  restored fact gets a `fact.restored` event that names the retracted fact, and gets back the `valid_until` that
+  `fact.superseded` and `fact.ended` events now record as `previous_valid_until`.
 - **A passed deadline** (Open in "Time on a fact") is scored as one half in validity until it is decided.
 - **Extraction never drops a chunk silently.** An answer that is cut off or malformed is retried as two half chunks.
   Before this, about 1% of chunks were lost, and with them clauses such as a governing-law section.
@@ -1930,4 +1950,14 @@ All dates are 2026-11-13 unless noted.
      moved traits 7 times as often (107 against 14), mostly to off, with CUAD F1 unchanged (0.807 to 0.813, 0.837 to
      0.838). Telling the time questions to ignore the extra context made it worse, and one request has one state, so
      there is no cheaper fix. A separate finding: the reranker's scores depend on what else is in its batch.
+151. Proposed (2026-11-29): a retract undoes what the fact did ("Resolving"). `Fact.retract` only set the status, and
+     nothing called `Fact.restore`. When a person retracted a fact that had superseded, ended, or corrected another,
+     the older fact stayed retired, so nothing current was left and a search found nothing. Keeping one side of a
+     contradiction retracts the other side the same way, and a side retracted directly left the other side
+     `contradicted` with no open pair. Now retracting a fact that still stood settles its open contradictions and
+     restores each fact it changed, unless a fact that is not retracted still holds it there, which is the rule
+     settling already uses. A holder that was itself superseded or corrected still counts, because the fact that
+     replaced it holds the value too. `supersede` and `end` record the `valid_until` they overwrite, a first step
+     toward section 10's proposal that an event stores the state it replaced. Facts retired before this have no record
+     and come back with no end date. No new column and no model calls.
 

@@ -763,6 +763,42 @@ def test_an_end_closes_the_old_fact_at_the_new_one(make_app, fake):
     assert old.id in {h.fact.id for h in Fact.search("liability cap", as_of="2026-06-01T00:00:00Z")}
 
 
+def test_retracting_a_fact_restores_what_it_superseded(make_app, fake):
+    app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    app.store.set_fields(old.id, valid_until="2027-03-01T00:00:00Z")  # the cap had an end date of its own
+    new = _cap(app, "Vega's liability to Orion is capped at $2M.", "2026-10-03T00:00:00Z", "b.txt").facts[0]
+    assert Fact.get(old.id).status == "superseded"
+    Fact.get(new.id).retract("b.txt was a draft")
+    old = Fact.get(old.id)
+    assert old.status == "current" and old.valid_until.date().isoformat() == "2027-03-01"
+    assert old.id in {h.fact.id for h in Fact.search("liability cap")}
+    assert any(e["type"] == "fact.restored" and new.id in e["data"] for e in app.store.events_for(old.id))
+
+
+def test_retracting_a_fact_that_no_longer_stood_brings_nothing_back(make_app, fake):
+    app = build(make_app, fake)
+    one = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    two = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    _answer(fake, "supersedes", "$3M", "$2M")
+    three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-09-01T00:00:00Z", "c.txt").facts[0]
+    Fact.get(two.id).retract("b.txt was a draft")  # $3M had already replaced it, so $1M stays retired
+    Fact.get(three.id).retract("c.txt was a draft")  # and a person's retract of $2M is never undone
+    assert [Fact.get(f.id).status for f in (one, two, three)] == ["superseded", "retracted", "retracted"]
+
+
+def test_a_fact_stays_retired_while_another_fact_holds_it(make_app, fake):
+    app = build(make_app, fake)
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    two = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-06-01T00:00:00Z", "c.txt").facts[0]
+    Fact.get(three.id).supersede(Fact.get(old.id))  # as when two documents are read at once, while $1M stood
+    Fact.get(three.id).retract("c.txt was a draft")
+    assert Fact.get(old.id).status == "superseded"
+    Fact.get(two.id).retract("b.txt was a draft")
+    assert Fact.get(old.id).status == "current"
+
+
 def test_a_later_restatement_does_not_supersede(make_app, fake):
     # A counsel email restating a contract clause: duplicate 0.78, just under the bar, and no weight on a change.
     app = build(make_app, fake)

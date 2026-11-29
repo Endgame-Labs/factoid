@@ -388,7 +388,7 @@ class Factoid:
                     "contradicts": "contradict"}[answer]
             run_step(fact, step, other)
             if answer != "contradicts":
-                self._settle_by_evidence(other, fact, answer)
+                self._settle_pairs(other.id, how="evidence", by=fact.id, answer=answer)
         return True
 
     def _apply_changes_as(self, confirmed: Fact, fact: Fact, outcome: list[tuple[str, Fact, float]]) -> None:
@@ -400,7 +400,7 @@ class Factoid:
             if step is None or other.id == confirmed.id:
                 continue
             run_step(by, step, other)
-            self._settle_by_evidence(other, by, answer)
+            self._settle_pairs(other.id, how="evidence", by=by.id, answer=answer)
 
     def _restate_by_judge(self, fact: Fact, other: Fact) -> None:
         document = self._revising.get(fact.document_id or "")
@@ -408,13 +408,13 @@ class Factoid:
             fact.id, fact.restated = other.id, True
             self._revising[fact.document_id or ""] = {t: i for t, i in document.items() if i != other.id}
 
-    def _settle_by_evidence(self, older: Fact, newer: Fact, answer: str) -> None:
-        """A new fact replaced, ended, or corrected one side of an open contradiction, so that contradiction is
-        settled by the evidence: the other side stands."""
-        for r in self.store.relations(older.id):
+    def _settle_pairs(self, fact_id: str, **data: Any) -> None:
+        """A fact was retired, by new evidence or a retract, so each open contradiction it is in is settled: the
+        other side stands."""
+        for r in self.store.relations(fact_id):
             if r["relation"] == "contradicts":
-                other_id = r["other_id"] if r["fact_id"] == older.id else r["fact_id"]
-                self.store.settle(older.id, other_id, how="evidence", by=newer.id, answer=answer)
+                other_id = r["other_id"] if r["fact_id"] == fact_id else r["fact_id"]
+                self.store.settle(fact_id, other_id, **data)
 
     def save_cell_facts(self, document: Document, facts: list[Fact]) -> list[Fact]:
         """Save facts from structured cells. They come from the data, not a model, so they skip the fact evals, and
@@ -1126,8 +1126,34 @@ class Factoid:
             raise ValueError(f"keep must be {fact_id}, {other_id}, or both")
         dropped = None if keep == "both" else (other_id if keep == fact_id else fact_id)
         data = {"how": "picked", "kept": keep, **({"reason": reason} if reason else {}), **({"by": by} if by else {})}
+        row = self.store.fact_row(dropped) if dropped else None
         if not self.store.settle(fact_id, other_id, dropped=dropped, **data):
             raise LookupError(f"no open contradiction between {fact_id} and {other_id}")
+        if row is not None and row["status"] in ("current", "contradicted"):
+            self.undo_retracted(dropped)
+
+    def undo_retracted(self, fact_id: str) -> None:
+        """Undo what a fact did while it stood, now that it is retracted. Its open contradictions are settled. Each
+        fact it superseded, ended, or corrected that still has that status is restored, with the end date it had,
+        unless a fact that is not retracted still supersedes, ends, or corrects it. A `replaces` relation, from a
+        document's new version, is left alone."""
+        self._settle_pairs(fact_id, how="retracted")
+        changed = {"supersedes": "superseded", "ends": "ended", "corrects": "corrected"}
+        for r in self.store.relations(fact_id):
+            older = self.load_fact(r["other_id"]) if r["fact_id"] == fact_id and r["relation"] in changed else None
+            if older is None or older.status != changed[r["relation"]]:
+                continue
+            holders = [h["fact_id"] for h in self.store.relations(older.id) if h["other_id"] == older.id
+                       and h["relation"] in changed and h["fact_id"] != fact_id]
+            if any(h["status"] != "retracted" for h in self.store.fact_rows(holders)):
+                continue
+            if run_step(older, "restore", f"{fact_id} was retracted") is SKIPPED:
+                continue
+            if r["relation"] != "corrects":  # a correction left the end date alone
+                events = (json.loads(e["data"]) for e in reversed(self.store.events_for(older.id))
+                          if e["type"] in ("fact.superseded", "fact.ended"))
+                previous = next((d for d in events if d.get("by") == fact_id), {}).get("previous_valid_until")
+                self.store.set_fields(older.id, valid_until=previous)
 
     @activates
     def stats(self, examples: int = 0) -> dict[str, Any]:
