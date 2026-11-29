@@ -635,7 +635,8 @@ list and settle contradictions too.
 
 A retract takes back what the fact did. When `fact.retract(reason)` or `--keep` retracts a fact that still stood, each
 fact it superseded, ended, or corrected is current again, with the end date it had, unless a fact that is not retracted
-still supersedes, ends, or corrects it. The retracted fact's other open contradictions are settled too.
+still supersedes, ends, or corrects it. The retracted fact's other open contradictions are settled too. Retracting two
+facts of a chain gives the same result in either order.
 
 ### Classification
 
