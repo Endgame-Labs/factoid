@@ -768,7 +768,10 @@ work and needs evals before any claim about its quality.
   document quotes no longer holds another fact retired. A retract still judges the claim, for every document.
 - Not changed: keyed structured tables update their rows in place, so a confirmation from one still adds to its old
   quotes. A new version that drops a claim's last witness replaces it as before, and restores nothing. A
-  confirmation still writes no event. A withdrawn document stays stored, and its chunks stay in chunk search.
+  confirmation still writes no event. A withdrawn document stays stored for `again=True`.
+- A withdrawn document's chunks leave the store and the index, so chunk search no longer finds them, and chunk
+  search about an entity counts only documents with a standing fact about it. Ingesting the document with
+  `again=True` brings them back.
 
 **Proposed: freshness weighting in search.**
 

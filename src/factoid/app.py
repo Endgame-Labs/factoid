@@ -768,8 +768,9 @@ class Factoid:
         """Take a document back. Its quotes and `context` mentions leave every fact, and a fact it owned passes to
         the other document that quotes it that Factoid read first. A fact that stood and that no other document quotes
         is replaced. What it superseded, ended, or corrected is restored, as when a fact is retracted, and so is what a
-        replaced fact did once its last quote leaves. Returns the ids of the facts it replaced. The document stays
-        stored: ingest it with `again=True` to read it again."""
+        replaced fact did once its last quote leaves. Its chunks leave the store and the index, so chunk search no
+        longer finds them. Returns the ids of the facts it replaced. The document stays stored: ingest it with
+        `again=True` to read it again."""
         if self.store.document_row(document_id) is None:
             raise LookupError(f"no document {document_id} is stored; `factoid read FACT_ID` shows a fact's document")
         reason = reason or "its document was withdrawn"
@@ -782,6 +783,7 @@ class Factoid:
                 replaced.append(row["id"])
             if row["status"] in ("current", "contradicted", "replaced"):  # no document states it now
                 self._undo_changes(row["id"])
+        self.index.delete(self.ns("chunks"), self.store.delete_chunks(document_id))
         return replaced
 
     def _withdraw(self, fact_id: str, document_id: str, reason: str) -> list[str]:

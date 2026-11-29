@@ -279,10 +279,17 @@ class Store:
         return self.one("select * from chunks where id = ?", (chunk_id,))
 
     def documents_mentioning(self, entity_id: str) -> list[str]:
-        """The documents with a fact linked to this entity."""
+        """The documents with a standing fact linked to this entity."""
         return [r["document_id"] for r in self.query(
-            "select distinct f.document_id from facts f join mentions m on m.fact_id = f.id where m.entity_id = ?",
-            (entity_id,))]
+            f"select distinct f.document_id from facts f join mentions m on m.fact_id = f.id where m.entity_id = ? "
+            f"and f.status in {STANDING}", (entity_id,))]
+
+    def delete_chunks(self, document_id: str) -> list[str]:
+        """Remove a document's chunks, as when it is withdrawn, and return their ids. A new save brings them back."""
+        with self.tx() as db:
+            ids = [r["id"] for r in db.execute("select id from chunks where document_id = ?", (document_id,))]
+            db.execute("delete from chunks where document_id = ?", (document_id,))
+        return ids
 
     def standing_facts(self, document_id: str) -> dict[str, str]:
         """A document's facts that still stand (current or contradicted), as ids by text."""

@@ -865,6 +865,23 @@ def test_withdrawing_a_document_undoes_a_claim_its_new_version_dropped(make_app,
     assert Fact.get(old.id).status == "current"
 
 
+def test_a_withdrawn_documents_chunks_leave_chunk_search_until_it_is_read_again(make_app, fake):
+    from factoid.document import Raw
+
+    app = build(make_app, fake)
+    text = "Vega will deliver monthly to Orion."
+    result = _cap(app, text, "2025-03-01T00:00:00Z", "a.txt")
+    other = _cap(app, "Vega will deliver weekly to Orion.", "2025-03-01T00:00:00Z", "b.txt").document.id
+    vega = Company.get(result.facts[0].mentions[0].entity_id)
+    app.withdraw_document(result.document.id)
+    assert [h["document_id"] for h in app.search_chunks(text, top_k=1)] == [other]
+    again = app.ingest(Raw(text, {"signed_at": "2025-03-01T00:00:00Z"}, uri="a.txt"), document_type=Contract,
+                       again=True)
+    assert [h["document_id"] for h in app.search_chunks(text, about=vega, top_k=1)] == [result.document.id]
+    Fact.get(again.facts[0].id).retract("a.txt was a draft")
+    assert [h["document_id"] for h in app.search_chunks(text, about=vega)] == [other]  # standing facts count
+
+
 def test_a_fact_no_document_states_no_longer_holds_what_it_changed(make_app, fake):
     app = build(make_app, fake)
     old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]

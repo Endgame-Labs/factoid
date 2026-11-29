@@ -643,7 +643,8 @@ links, and they leave with that document. When a document's new version no longe
 and links come off, and the fact is `replaced` once no document quotes it. To take a document back, call
 `app.withdraw_document(document_id, reason="...")`. Its quotes and links leave every fact, and a fact only it stated is
 `replaced` and undone like a retracted one. A fact it owned passes to the other document Factoid read first, with that
-document's date. A retract still says the claim is false, whichever documents state it.
+document's date. Its chunks leave chunk search until you ingest it again with `again=True`. A retract still says the
+claim is false, whichever documents state it.
 
 ### Classification
 
