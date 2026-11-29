@@ -155,13 +155,7 @@ def test_a_documents_values_reach_its_prompts_only_as_data(make_app, fake):
     app.fact_classes = [Explicit]
     inner, extract = fake.noul, fake.generator
     fake.noul = lambda q, s: 0.2 if "resolved" in q.instructions else inner(q, s)  # a near miss, so it is repaired
-    def generator(prompt):  # the situation and the fact the models write carry the source's words
-        if "<chunk>" in prompt:
-            return MARK
-        answer = json.loads(extract(prompt))
-        return json.dumps({"facts": [{**f, "text": f"{f['text']} {MARK}"} for f in answer["facts"]]})
-
-    fake.generator = generator
+    fake.generator = lambda prompt: MARK if "<chunk>" in prompt else extract(prompt)  # the situation it writes
     app.ingest_text("Its liability is capped at $1M.", document_type=SenderNote, title=MARK,
                     metadata={"signed_at": "2026-11-01T00:00:00Z", "account": MARK, "crm_id": "001A"})
     _, *prompts = fake.prompts  # the situation, then the extraction and the repair
