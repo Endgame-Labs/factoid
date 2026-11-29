@@ -754,6 +754,7 @@ def test_a_restatement_from_another_document_confirms_the_stored_fact(make_app, 
     second = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-06-01T00:00:00Z", "b.txt")
     assert (second.facts, second.rejected, second.duplicates) == ([], [], 1)
     assert {q["document_id"] for q in app.store.quotes(first.id)} == {first.document_id, second.document.id}
+    assert not any("distinct" in questions for _, questions in fake.asked)  # it had nothing to compare
 
 
 def test_a_correction_was_never_true(make_app, fake):
@@ -847,7 +848,21 @@ def test_withdrawing_a_document_takes_back_what_only_it_stated(make_app, fake):
     assert [Fact.get(f.id).status for f in (old, raised, monthly)] == ["current", "replaced", "current"]
     monthly = Fact.get(monthly.id)
     assert monthly.document_id == memo.document.id and {q.document_id for q in monthly.quotes} == {memo.document.id}
+    assert monthly.source_datetime.date().isoformat() == monthly.valid_from.date().isoformat() == "2025-07-01"
     assert Fact.get(raised.id).quotes == [] and Fact.get(old.id).valid_until is None
+    with pytest.raises(LookupError, match="no document doc_nope"):
+        app.withdraw_document("doc_nope")
+
+
+def test_withdrawing_a_document_undoes_a_claim_its_new_version_dropped(make_app, fake):
+    app = build(make_app, fake)
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    raised = _cap(app, "Vega's liability to Orion is capped at $2M.\n\nVega will deliver monthly to Orion.",
+                  "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    _cap(app, "Vega will deliver monthly to Orion.", "2025-06-01T00:00:00Z", "b.txt")  # the new version drops $2M
+    assert [Fact.get(f.id).status for f in (old, raised)] == ["superseded", "replaced"]
+    app.withdraw_document(raised.document_id)
+    assert Fact.get(old.id).status == "current"
 
 
 def test_a_fact_no_document_states_no_longer_holds_what_it_changed(make_app, fake):

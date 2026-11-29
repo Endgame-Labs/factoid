@@ -221,6 +221,8 @@ class DecisionFloors(FactEval):
         app = current()
         state: dict[str, Any] = fact.eval_state()
         asked: dict[str, Any] = dict(self.questions)
+        if not state["similar_stored_facts"]:  # no stored fact to compare, so the fact is distinct
+            asked.pop("distinct", None)
         early = getattr(type(fact), "assess_with_evaluate", True)
         if early:  # one request instead of two: the assess questions ride along, prefixed so names cannot clash
             asked.update({f"assess.{k}": q for k, q in type(fact).assess_questions().items()})
@@ -228,16 +230,16 @@ class DecisionFloors(FactEval):
         if early:
             fact.assessed_early = (fact.text, Judgments({k: judgments[f"assess.{k}"]
                                                          for k in type(fact).assess_questions()}))
-        scores = {name: float(judgments[name]) for name in self.questions}
+        scores = {name: float(judgments[name]) for name in self.questions if name in asked}
         model = app.client.models.get("choose")
         floors, targets = self.floors_for(getattr(model, "name", model))
-        failed = [name for name, floor in floors.items() if scores[name] < floor]
+        failed = [name for name, floor in floors.items() if scores.get(name, 1.0) < floor]
         repairable = (*self.repairable, "grounded") if self.repair_grounded else self.repairable
         near = bool(failed) and any(name in repairable for name in failed) and all(
             name in repairable or (name == "useful" and scores[name] >= floors[name] - self.repair_margin)
             for name in failed
         )
-        short = [name for name, target in targets.items() if floors[name] <= scores[name] < target]
+        short = [name for name, target in targets.items() if floors[name] <= scores.get(name, 1.0) < target]
         return EvalResult(passed=not failed, scores=scores, failed=failed, short=[] if failed else short,
                           near_miss=near)
 

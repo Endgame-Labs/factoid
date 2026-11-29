@@ -377,28 +377,35 @@ class Store:
 
     def withdraw(self, fact_id: str, document_id: str, reason: str) -> list[str]:
         """Take a document's quotes and `context` mentions off a fact, with a `fact.updated` event. Returns the
-        documents that still quote it, in the order their quotes were saved. When the fact's own document left and
-        others remain, the first of them owns it now, with the chunk that holds its first quote."""
+        documents that still quote it. When the fact's own document left and others remain, the one read first owns
+        it now, with the chunk that holds its first quote and its date, which a `valid_from` at the old date follows."""
         with self.tx() as db:
             db.execute("delete from quotes where fact_id = ? and document_id = ?", (fact_id, document_id))
             db.execute("delete from mentions where fact_id = ? and document_id = ?", (fact_id, document_id))
-            left = db.execute("select document_id, passage_n from quotes where fact_id = ? order by rowid",
-                              (fact_id,)).fetchall()
-            owner = db.execute("select document_id from facts where id = ?", (fact_id,)).fetchone()
+            left = [r["document_id"] for r in db.execute(
+                "select document_id from quotes where fact_id = ? group by document_id", (fact_id,)).fetchall()]
+            owner = db.execute("select document_id, source_datetime, valid_from from facts where id = ?",
+                               (fact_id,)).fetchone()
             moved: dict[str, Any] = {}
             if left and owner is not None and owner["document_id"] == document_id:
-                first = left[0]
+                heir = db.execute(  # the order a document was first read in, which a re-save does not change
+                    f"select e.subject, d.source_datetime from events e join documents d on d.id = e.subject where "
+                    f"e.type = 'document.saved' and e.subject in ({_marks(len(left))}) group by e.subject, "
+                    f"d.source_datetime order by min(e.seq)", left).fetchone()
+                first = db.execute("select min(passage_n) as n from quotes where fact_id = ? and document_id = ?",
+                                   (fact_id, heir["subject"])).fetchone()["n"]
                 chunk = db.execute("select id from chunks where document_id = ? and first_passage <= ? and "
-                                   "last_passage >= ? order by n", (first["document_id"], first["passage_n"],
-                                                                    first["passage_n"])).fetchone()
+                                   "last_passage >= ? order by n", (heir["subject"], first, first)).fetchone()
                 revision = db.execute("select count(*) as n from revisions where document_id = ?",
-                                      (first["document_id"],)).fetchone()["n"]
-                moved = {"document_id": first["document_id"], "chunk_id": chunk["id"] if chunk else None,
-                         "revision": revision}
-                db.execute("update facts set document_id = ?, chunk_id = ?, revision = ?, updated_at = ? where id = ?",
+                                      (heir["subject"],)).fetchone()["n"]
+                moved = {"document_id": heir["subject"], "chunk_id": chunk["id"] if chunk else None,
+                         "revision": revision, "source_datetime": heir["source_datetime"]}
+                if owner["valid_from"] is not None and owner["valid_from"] == owner["source_datetime"]:
+                    moved["valid_from"] = heir["source_datetime"]
+                db.execute(f"update facts set {', '.join(f'{k} = ?' for k in moved)}, updated_at = ? where id = ?",
                            (*moved.values(), _now(), fact_id))
             self.event(db, "fact.updated", fact_id, withdrawn=document_id, reason=reason, **moved)
-        return list(dict.fromkeys(r["document_id"] for r in left))
+        return left
 
     def set_status(self, fact_id: str, status: str, event: str, **data: Any) -> None:
         with self.tx() as db:

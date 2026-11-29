@@ -1,9 +1,9 @@
 import json
 
 import pytest
-from test_pipeline import Company, Contract, _answer, build
+from test_pipeline import Company, Contract, _answer, build, extractor
 
-from factoid import Fact, Mention
+from factoid import Fact, Mention, api, exports
 from factoid.fact_evals import QUESTIONS
 
 META = {"signed_at": "2025-03-01T00:00:00Z"}
@@ -121,6 +121,11 @@ def test_a_fact_stands_while_another_document_states_it(make_app, fake):
     _note(app, PLAN, "email.txt", ["A", "B"])
     _note(app, PLAN + "\n\n" + CAP, "call.txt", ["A", "C"])  # restated: the email's quote and links stay
     assert sorted(_witnesses(app, fact.id)) == ["call.txt", "email.txt"] and _about(app, "B", fact.id) == (True, True)
+    [exported] = [f for f in exports.changes(app, 0, app.store.last_event()).facts if f["id"] == fact.id]
+    given = {("A", "call.txt"), ("C", "call.txt"), ("A", "email.txt"), ("B", "email.txt")}
+    for mentions in (api.fact(app, fact.id)["mentions"], exported["mentions"]):  # each says which document gave it
+        assert {(m["text"], app.store.document_row(m["document_id"])["uri"]) for m in mentions
+                if m["role"] == "context"} == given
     _note(app, CAP, "call.txt", ["A", "C"])  # the call no longer states it, and the email still does
     stored = Fact.get(fact.id)
     assert stored.status == "current" and app.store.document_row(stored.document_id)["uri"] == "email.txt"
@@ -145,8 +150,63 @@ def test_a_documents_new_version_replaces_its_own_quotes_on_a_fact_it_confirmed(
     _answer(fake, "duplicate", "pilot plan", "pilot plan")
     fact = _note(app, PLAN, "call.txt", ["A"]).facts[0]
     _note(app, PLAN, "email.txt", ["B"])
-    _note(app, PLAN + "\n\n" + CAP, "email.txt", ["B"])
+    seen = len(app.store.events_for(fact.id))
+    _note(app, PLAN + "\n\n" + CAP, "email.txt", ["B"])  # it states the plan just as before, so nothing changes
+    assert len(app.store.events_for(fact.id)) == seen
+    _note(app, PLAN + "\n\n" + CAP, "email.txt", ["D"])  # the same quote, about another account
+    assert (_about(app, "B", fact.id), _about(app, "D", fact.id)) == ((False, False), (True, True))
+    _note(app, CAP + "\n\n" + PLAN, "email.txt", ["B"])
     assert sorted(_witnesses(app, fact.id)) == ["call.txt", "email.txt"]  # one quote each, not a pile
     _note(app, CAP, "email.txt", ["B"])
     assert Fact.get(fact.id).status == "current" and _witnesses(app, fact.id) == ["call.txt"]
     assert _about(app, "B", fact.id) == (False, False)
+
+
+@pytest.mark.parametrize("email_states_it", [False, True])
+def test_a_fact_is_replaced_only_when_its_witnesses_drop_it_at_once(make_app, fake, email_states_it):
+    app = build(make_app, fake)
+    app.document_classes.append(Note)
+    _answer(fake, "duplicate", "pilot plan", "pilot plan")
+    fact = _note(app, PLAN, "call.txt", ["A"]).facts[0]
+    email = _note(app, PLAN, "email.txt", ["B"]).document
+    app.begin_revision(email)  # the email's new version is read while the call's is saved
+    _note(app, CAP, "call.txt", ["A"])
+    _note(app, CAP + ("\n\n" + PLAN if email_states_it else ""), "email.txt", ["B"])
+    assert (Fact.get(fact.id).status, _witnesses(app, fact.id)) == (
+        ("current", ["email.txt"]) if email_states_it else ("replaced", []))
+
+
+def test_the_witness_read_first_owns_the_fact_when_its_document_leaves(make_app, fake):
+    app = build(make_app, fake)
+    app.document_classes.append(Note)
+    _answer(fake, "duplicate", "pilot plan", "pilot plan")
+    fact = _note(app, PLAN, "call.txt", ["A"]).facts[0]
+    _note(app, PLAN, "email.txt", ["B"])
+    _note(app, PLAN, "memo.txt", ["C"])
+    _note(app, CAP + "\n\n" + PLAN, "email.txt", ["B"])  # a new version of the email states it in a new place
+    app.withdraw_document(fact.document_id)
+    assert app.store.document_row(Fact.get(fact.id).document_id)["uri"] == "email.txt"
+
+
+def test_withdrawing_the_documents_of_a_retracted_fact_leaves_it_retracted(make_app, fake):
+    app = build(make_app, fake)
+    app.document_classes.append(Note)
+    _answer(fake, "duplicate", "pilot plan", "pilot plan")
+    fact = _note(app, PLAN, "call.txt", ["A"]).facts[0]
+    email = _note(app, PLAN, "email.txt", ["B"]).document
+    Fact.get(fact.id).retract("not true")
+    assert sorted(_witnesses(app, fact.id)) == ["call.txt", "email.txt"]
+    for document_id, left in ((fact.document_id, ["email.txt"]), (email.id, [])):
+        app.withdraw_document(document_id)
+        assert (Fact.get(fact.id).status, _witnesses(app, fact.id)) == ("retracted", left)
+
+
+def test_a_repeat_that_links_no_entity_confirms_the_stored_fact(make_app, fake):
+    app = build(make_app, fake)
+    fake.generator = lambda prompt: json.dumps(
+        {"facts": [{**f, "mentions": []} for f in json.loads(extractor(prompt))["facts"]]})
+    _answer(fake, "duplicate", "renews", "renews")
+    renews = "The supply agreement renews every year on the first of March."
+    fact = app.ingest_text(renews, document_type=Contract, metadata=META, uri="a.txt").facts[0]
+    app.ingest_text(renews, document_type=Contract, metadata=META, uri="b.txt")
+    assert sorted(_witnesses(app, fact.id)) == ["a.txt", "b.txt"] and app.stats()["facts"] == {"current": 1}

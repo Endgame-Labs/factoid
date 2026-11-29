@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import threading
 import uuid
 from collections.abc import Callable, Iterator
@@ -200,17 +201,30 @@ def test_a_documents_quotes_and_context_belong_to_it(store):
     store.add_quotes("f1", [witness])
     store.add_mentions([{"fact_id": "f1", "text": "Lyra", "role": "context", "entity_id": "e2", "method": "context",
                          "document_id": "doc_2"}])
-    _fact(store, "f1", "Vega pays Orion.", entities=["e1"], restated="new version")  # doc_1's own rows only
+    dated = {"source_datetime": "2024-06-01T00:00:00.000000Z", "valid_from": "2027-01-01T00:00:00.000000Z"}
+    _fact(store, "f1", "Vega pays Orion.", entities=["e1"], restated="new version", **dated)  # doc_1's own rows only
     assert [q["document_id"] for q in store.quotes_of(["f1"])] == ["doc_2", "doc_1", "doc_1"]
     assert [(m["entity_id"], m["document_id"]) for m in store.mentions("f1")] == [("e2", "doc_2"), ("e1", None)]
     assert [r["id"] for r in store.facts_quoting("doc_2")] == ["f1"]
     assert store.withdraw("f1", "doc_1", "withdrawn") == ["doc_2"]
     row = store.fact_row("f1")
-    assert (row["document_id"], row["chunk_id"], row["revision"]) == ("doc_2", "doc_2_c0", 0)
-    assert json.loads(store.events_for("f1")[-1]["data"]) == {
-        "withdrawn": "doc_1", "reason": "withdrawn", "document_id": "doc_2", "chunk_id": "doc_2_c0", "revision": 0}
+    moved = {"document_id": "doc_2", "chunk_id": "doc_2_c0", "revision": 0,
+             "source_datetime": "2025-01-01T00:00:00.000000Z"}
+    assert {k: row[k] for k in moved} == moved and row["valid_from"] == dated["valid_from"]  # its own start stays
+    assert json.loads(store.events_for("f1")[-1]["data"]) == {"withdrawn": "doc_1", "reason": "withdrawn", **moved}
     assert store.withdraw("f1", "doc_2", "withdrawn") == [] and store.fact_row("f1")["document_id"] == "doc_2"
     assert store.quotes("f1") == [] and [m["entity_id"] for m in store.mentions("f1")] == ["e1"]
+
+
+def test_a_store_made_before_witnesses_opens_and_keeps_them(tmp_path):
+    old = sqlite3.connect(tmp_path / "store.db")
+    old.execute("create table mentions (fact_id text not null, text text not null, kind text, "
+                "role text not null default 'about', entity_id text, method text, confidence real)")
+    old.close()
+    store = Store(tmp_path / "store.db")
+    store.add_mentions([{"fact_id": "f1", "text": "Lyra", "role": "context", "entity_id": "e2", "method": "context",
+                         "document_id": "doc_2"}])
+    assert [m["document_id"] for m in store.mentions("f1")] == ["doc_2"]
 
 
 def test_status_fields_relations_and_replacement(store):

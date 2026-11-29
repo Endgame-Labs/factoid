@@ -642,7 +642,8 @@ A fact stands while any document states it. Each document that confirms a fact a
 links, and they leave with that document. When a document's new version no longer states a fact, only its own quotes
 and links come off, and the fact is `replaced` once no document quotes it. To take a document back, call
 `app.withdraw_document(document_id, reason="...")`. Its quotes and links leave every fact, and a fact only it stated is
-`replaced` and undone like a retracted one. A retract still says the claim is false, whichever documents state it.
+`replaced` and undone like a retracted one. A fact it owned passes to the other document Factoid read first, with that
+document's date. A retract still says the claim is false, whichever documents state it.
 
 ### Classification
 
@@ -691,7 +692,7 @@ first failure, so the cheap fact eval goes first.
 | Fact eval | Responsibility |
 | --- | --- |
 | `nli` | Small entailment model that checks that the cited passage entails the sentence (planned: no NLI model is wired up yet, so it is skipped, and `factoid eval` says so). |
-| `decision_floors` | Six yes-or-no questions in one decision-model call. Each probability has a floor; all six must pass. |
+| `decision_floors` | Six yes-or-no questions in one decision-model call, or five when `distinct` has nothing to compare. Each probability has a floor; all must pass. |
 
 Each `decision_floors` answer is a probability that must clear the floor for that question:
 
@@ -701,8 +702,8 @@ Each `decision_floors` answer is a probability that must clear the floor for tha
   dates.
 - `atomic`: The sentence states one claim.
 - `useful`: The fact is worth keeping.
-- `distinct`: No stored fact from the same document already states the same claim. A repeat from another
-  document goes on to resolve, where it confirms the stored fact.
+- `distinct`: No fact the same document saved earlier already states the same claim. A document's facts are checked
+  before any is saved, so this is seldom asked. A repeat goes on to resolve, where it confirms the stored fact.
 
 The floors are starting values set from eval runs, and calibration from labeled data is planned. A candidate that fails
 only checks a rewording or a split can fix (`self_contained`, `atomic`, and `attribution`) gets one repair, and Factoid
