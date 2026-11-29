@@ -733,7 +733,7 @@ def _class_name(file: Path) -> str:
 def struct_parser(file: Path, name: str | None, prompt_only: bool, out: Path | None) -> None:
     """Have a model write the parser class for a file, or print the prompt for your own coding agent."""
     from .structured import _cell, inspect_rows, read_rows, starter_class
-    from .templates import as_data, builtin, render
+    from .templates import builtin, render
 
     project = _optional_project()
     rows = read_rows(file.read_text(errors="replace"))
@@ -744,11 +744,9 @@ def struct_parser(file: Path, name: str | None, prompt_only: bool, out: Path | N
         props = ", ".join(f"{k}: {getattr(v, '__name__', v)}" for k, v in klass.typed_props().items())
         entities.append({"name": klass.__name__, "doc": klass.description(), "props": props,
                          "keys": ", ".join(klass.unique_keys)})
-    sample = [as_data({k: _cell(v)[:120] for k, v in r.values.items()}) for r in rows[:15]]
-    shown = [as_data({k: v for k, v in c.items() if k != "role"}) for c in columns]  # the starter shows each role
-    prompt = render(builtin("struct_parser.md.j2"), name=name, entities=entities,
-                    file=as_data({"name": file.name, "rows": len(rows)}), columns=shown, sample=sample,
-                    starter=starter_class(name, columns),
+    sample = [json.dumps({k: _cell(v)[:120] for k, v in r.values.items()}) for r in rows[:15]]
+    prompt = render(builtin("struct_parser.md.j2"), name=name, entities=entities, file=file.name, rows=len(rows),
+                    columns=columns, sample=sample, starter=starter_class(name, columns),
                     package=project.package if project else "your_package")
     if prompt_only:
         click.echo(prompt)

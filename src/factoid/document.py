@@ -419,7 +419,7 @@ class ProseDocument(Document):
                       "source_datetime": format_datetime(dated) if dated else None},
             context=context,
             about=about,
-            details=as_data({"title": self.title, "context": context, "about": about, "situation": chunk.situation}),
+            details=as_data({"title": self.title, "context": context, "about": about}),
             situation=chunk.situation,
             guidance=self.extraction_guidance(),
             passages=chunk.passages,

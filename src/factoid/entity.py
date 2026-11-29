@@ -14,7 +14,6 @@ import json
 import re
 from typing import TYPE_CHECKING, Any, ClassVar, get_type_hints
 
-import jinja2
 from pydantic import TypeAdapter, ValidationError
 
 from .fact import Mention, new_id
@@ -64,19 +63,6 @@ class Entity(Registered, ModelCalls):
     link_question: ClassVar[str] = "Is the mention the same thing as candidate {{ key }}?"
     #: Guidance for discovery: what belongs in this class.
     discovery_guidance: ClassVar[str] = ""
-
-    def __init_subclass__(cls, **kwargs: Any) -> None:
-        try:  # checked before the class is registered, as a template error is
-            cls._link_wording("E0")
-        except jinja2.UndefinedError as err:
-            raise ValueError(f"{cls.__name__}.link_question: {err}. It gets only `key`, the candidate's key in the "
-                             "state, which holds the names: write it as \"Is the mention the same company as "
-                             "candidate {{ key }}?\"") from None
-        super().__init_subclass__(**kwargs)
-
-    @classmethod
-    def _link_wording(cls, key: str) -> str:
-        return render(cls.link_question, key=key).strip()
 
     def __init__(self, name: str, *, id: str | None = None, kind: str | None = None,
                  aliases: list[str] | None = None, props: dict[str, Any] | None = None):
@@ -299,7 +285,8 @@ def link_mention(mention: Mention, fact: Fact) -> None:
         questions = {}
         for i, row in enumerate(candidates):
             cls = app.entity_class(row["class"])
-            questions[f"E{i}"] = Noul(cls._link_wording(f"E{i}"))
+            wording = render(cls.link_question, key=f"E{i}")
+            questions[f"E{i}"] = Noul(wording.strip())
         state = {"fact": fact.text, "mention": mention.text, "mention_kind": mention.kind,
                  "mention_aliases": mention.aliases,
                  "candidates": {f"E{i}": {"name": r["name"], "kind": r["kind"],
