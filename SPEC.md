@@ -384,7 +384,7 @@ and overridden. Class attributes are inputs to the default method, not behavior 
 `after_<step>`. They do nothing in the base class, but they are always called. There are no separate lifecycle
 callbacks (`on_added` and the rest are gone). One exception is proposed (decision 151): a retract's undo restores a
 fact through the store, so `restore`, a project's override of it, and its hooks do not run. **Question for Kyle:**
-should the undo call `restore()` with no reason, as main's signature has it, so overrides and hooks hear it?
+`restore()` takes no reason. Should the undo call it anyway, so overrides and hooks hear it?
 
 **Proposed.**
 
@@ -739,7 +739,7 @@ work and needs evals before any claim about its quality.
   contradicting facts in full and the ids of the rest. Set per search: `contradictions=3` (the default count is a
   proposal), `contradictions=0` for ids only, or `contradictions=False` to leave them out.
 
-**Proposed** (decision 151): **a retract undoes what the fact did.**
+**Proposed** (Dustin Larimer, 2026-11-29; decision 151): **a retract undoes what the fact did.**
 
 - A person retracts a fact with `fact.retract(reason)`, or by keeping the other side of a contradiction. If the fact
   still stood (current or contradicted), each fact it superseded, ended, or corrected goes back to `current`, with the
@@ -747,15 +747,15 @@ work and needs evals before any claim about its quality.
   or corrects it. This is the rule settling uses: a side goes back to `current` unless another open contradiction holds
   it.
 - Only a fact that is still superseded, ended, or corrected comes back. A fact a person retracted stays retracted. A
-  `replaced` fact never comes back, because a document's new version says what the document states, not whether the
-  fact is true. For the same reason, a fact from an older version of its document stays retired.
+  `replaced` fact never comes back, and neither does a fact from an older version of its document, because the
+  document's newest version no longer states it.
 - A retracted fact that no longer stood restores nothing yet, because the fact that retired it holds the value now.
   When that fact is retracted too, what both changed is undone, so the order of the retracts does not matter.
 - The retracted fact's open contradictions are settled, so each other side goes back to `current` unless another open
   contradiction holds it.
-- A contradiction that any now retracted fact settled as new evidence, since the restored fact last stood, is open
-  again when the restored fact comes back and the other side still stands. So the order of two retracts does not
-  matter here either.
+- A contradiction that a fact which retired the restored fact settled as new evidence, since it was last restored,
+  is open again when it comes back and the other side still stands. One that a person or other evidence settled
+  stays settled. So the order of two retracts does not matter here either.
 - The retract and its undo are one transaction, so a failure partway changes nothing.
 - The undo restores a fact through the store, so `restore`, its override, and its hooks do not run (see "Before and
   after hooks").
@@ -765,7 +765,7 @@ work and needs evals before any claim about its quality.
 - Not undone: facts that arrived while the restored fact was retired are not compared with it again, as with
   `--keep both`. A fact that a `replaced` fact holds stays retired, because a `replaces` relation is not followed, so
   retracting the new version's fact can leave nothing current. A fact retired before this version has no recorded end
-  date, so it keeps the end date it has.
+  date, so it keeps the end date the retracted fact gave it and can come back already past its end.
 - A retract takes back the claim, for every document. Taking back one source is `withdraw_document` (decision 152).
 
 **Proposed** (decision 152): **a fact stands while any document states it.**
@@ -1404,9 +1404,10 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   corrected that is still retired is restored, unless a fact that is not retracted still holds it there, or its
   `revision` is older than its document's. A retracted fact among them has its own changes undone the same way. The
   restored fact gets a `fact.restored` event that names the retracted fact. It gets back the `valid_until` that the
-  first `fact.superseded` or `fact.ended` event since it last stood records as `previous_valid_until`, and keeps its
-  end date when the event has no such key. A pair it was in that a `fact.settled` event since then says was settled by
-  a now retracted fact is open again, with a `fact.contradicted` event on each side, if the other side still stands.
+  first `fact.superseded` or `fact.ended` event since it was last restored records as `previous_valid_until`. When
+  the event has no such key, it keeps the end date the retracted fact gave it, so it can come back already past its
+  end. A pair it was in that a `fact.settled` event since then says was settled by one of the facts that held it is
+  open again, with a `fact.contradicted` event on each side, if the other side still stands.
   The retract and its undo run in one `store.tx()`. A SQLite transaction inside another is part of it, and Postgres
   nests one as a savepoint.
 - **Witnesses** (decision 152, Proposed). `mentions.document_id` names the document that gave a `context` mention;
@@ -2045,23 +2046,23 @@ All dates are 2026-11-13 unless noted.
      0.838). Telling the time questions to ignore the extra context made it worse, and one request has one state, so
      there is no cheaper fix. A separate finding: the reranker's scores depend on what else is in its batch.
 151. Proposed (2026-11-29): a retract undoes what the fact did ("Resolving"). `Fact.retract` only set the status, and
-     nothing called `Fact.restore`. When a person retracted a fact that had superseded, ended, or corrected another,
-     the older fact stayed retired, so nothing current was left and a search found nothing. Keeping one side of a
+     nothing called `Fact.restore`. When a person retracted a fact that had superseded, ended, or corrected another, the
+     older fact stayed retired, so nothing current was left and a search found nothing. Keeping one side of a
      contradiction retracts the other side the same way, and a side retracted directly left the other side
      `contradicted` with no open pair. Now retracting a fact that still stood settles its open contradictions and
-     restores each fact it changed, unless a fact that is not retracted still holds it there, which is the rule
-     settling already uses. A holder that was itself superseded, ended, or corrected still counts, because the fact
-     that retired it holds the value too. A retracted fact's own changes are undone with the fact that retired it, so
-     the order of two retracts does not matter. A contradiction that a now retracted fact settled as new evidence is
-     open again, since the evidence is gone, in either order. A fact from an older version of its document stays
-     retired, as a `replaced` one does. `supersede` and `end` record the `valid_until` they overwrite, a first step
-     toward section 10's proposal that an event stores the state it replaced. A fact retired before this has no
-     record and keeps its end date. The retract and its undo are one transaction. Limits: a fact that a `replaced`
-     fact holds stays retired, since `replaces` is not followed. A retract takes back the claim, and taking back one
-     source is `withdraw_document` (decision 152). Two questions for Kyle: may the undo read
-     `previous_valid_until`, `fact.restored`, and `fact.settled` from the event log, which section 10 keeps for
-     audit? And should it call `restore()` with no reason, so a project's override and hooks hear it? No new column
-     and no model calls.
+     restores each fact it changed, unless a fact that is not retracted still holds it there, which is the rule settling
+     already uses. A holder that was itself superseded, ended, or corrected still counts, because the fact that retired
+     it holds the value too. A retracted fact's own changes are undone with the fact that retired it, so the order of
+     two retracts does not matter. A contradiction that a fact which retired the restored one settled as new evidence is
+     open again, since the evidence is gone, in either order. One a person settled stays settled. A fact from an older
+     version of its document stays retired, as a `replaced` one does. `supersede` and `end` record the `valid_until`
+     they overwrite, a first step toward section 10's proposal that an event stores the state it replaced. A fact
+     retired before this has no record and keeps the end date the retracted fact gave it, which can already be past. The
+     retract and its undo are one transaction. Limits: a fact that a `replaced` fact holds stays retired, since
+     `replaces` is not followed. A retract takes back the claim, and taking back one source is `withdraw_document`
+     (decision 152). Two questions for Kyle: may the undo read `previous_valid_until`, `fact.restored`, and
+     `fact.settled` from the event log, which section 10 keeps for audit? And should it call `restore()`, which takes no
+     reason, so a project's override and hooks hear it? No new column and no model calls.
 152. Proposed (2026-11-29): a fact stands while any document states it ("Resolving"). A merged fact kept one
      `document_id`, and its life followed that document alone. When the owner's new version dropped the claim, the fact
      was `replaced` while another document still stated it. When a confirming document's new version dropped it, that

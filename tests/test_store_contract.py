@@ -430,14 +430,22 @@ def test_query_and_one_take_question_marks(store):
     assert store.one("select id from documents where id = ?", ("x",)) is None
 
 
-def test_a_failed_write_leaves_nothing(store):
+def test_a_failed_write_leaves_nothing(opener):
+    store = opener()
     _doc(store)
     with pytest.raises(KeyError):
         store.save_fact({"id": "f1", "class": "Fact", "text": "x", "document_id": "doc_1", "extracted_at": "t"},
                         [{"document_id": "doc_1"}], [])  # a quote missing its fields fails halfway
     assert store.fact_row("f1") is None and store.events_for("f1") == []
-    _fact(store, "f1", "x")  # and the store still works
-    assert store.fact_row("f1") is not None
+    _fact(store, "f1", "x")  # and a later write still commits
+    assert opener().fact_row("f1") is not None
+
+
+def test_writes_commit_after_a_write_sent_through_query(opener):
+    store = opener()
+    store.query("insert into export_cursors (name, seq, at) values ('x', 1, 'now') returning name")
+    store.set_cursor("y", 2)
+    assert opener().cursor("y") == 2
 
 
 # -- many writers ------------------------------------------------------------------------------------------------

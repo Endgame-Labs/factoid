@@ -1276,10 +1276,7 @@ class Factoid:
             if first is not None and "previous_valid_until" in first:  # not after a correction, or an older Factoid
                 self.store.set_fields(older.id, valid_until=first["previous_valid_until"])
             for d in (json.loads(e["data"]) for e in events[since + 1:] if e["type"] == "fact.settled"):
-                by = self.store.fact_row(d["by"]) if d.get("by") else None  # the new evidence, if it was a fact
-                gone = by is not None and (by["status"] == "retracted" or
-                                           (by["status"] == "replaced" and not self.store.quotes(by["id"])))
-                other = self.store.fact_row(d["other"]) if gone else None
+                other = self.store.fact_row(d["other"]) if d.get("by") in holders else None
                 if other is not None and other["status"] in ("current", "contradicted"):
                     self.store.relate(older.id, other["id"], "contradicts")
                     for side, with_ in ((older.id, other["id"]), (other["id"], older.id)):

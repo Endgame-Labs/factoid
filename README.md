@@ -262,8 +262,8 @@ rows. Every pipeline step is a classmethod or an instance method on the class th
 | `Entity` | `identify(mention)`, `create`, and reads `find` and `where` | `claim`, `merge`, `split`, `retype`, `related`, and `facts`. |
 
 Every step has `before_<step>` and `after_<step>` hooks. They do nothing by default, and Factoid calls them whenever
-it runs the step. The one exception is the undo after a retract or a withdrawn document, which restores a fact
-without `restore` or its hooks.
+it runs the step. These run no step, so no hooks hear them: the undo after a retract or a withdrawn document, and
+the retract that keeping one side of a contradiction makes.
 `before_<step>` can raise `factoid.Skip` to skip the step for that item; `after_<step>` gets the result and can return
 a replacement, or `None` to keep it. Overriding an outcome such as `supersede`, or defining `after_supersede`, is how a
 project reacts to a change. `factoid steps show CounselEmail` lists the steps and where each is defined.
@@ -641,10 +641,11 @@ facts pass `valid_until`. It is listed as stale and is never settled automatical
 list and settle contradictions too.
 
 A retract takes back what the fact did. When `fact.retract(reason)` or `--keep` retracts a fact that still stood, each
-fact it superseded, ended, or corrected is current again, with the end date it had. A fact stays retired while a fact
-that is not retracted still supersedes, ends, or corrects it. A fact from an older version of its document stays
-retired too. The retracted fact's other open contradictions are settled. A contradiction that a retracted fact settled
-as new evidence is open again. Retracting two facts of a chain gives the same result in either order.
+fact it superseded, ended, or corrected comes back, with the end date it had. A fact stays retired while a fact that
+is not retracted still supersedes, ends, or corrects it. A fact from an older version of its document stays retired
+too. The retracted fact's other open contradictions are settled. When a fact comes back, a contradiction that the fact
+which retired it settled as new evidence is open again, and both sides are `contradicted`. Retracting two facts of a
+chain gives the same result in either order.
 
 A fact stands while any document states it. Each document that confirms a fact adds its quotes and its `context`
 links, and they leave with that document. When a document's new version no longer states a fact, only its own quotes

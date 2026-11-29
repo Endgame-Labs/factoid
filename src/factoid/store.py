@@ -109,6 +109,7 @@ class Store:
     def __init__(self, path: Path | None):
         self.path = path
         self._lock = threading.RLock()
+        self._depth = 0
         if path is None:
             self.db = sqlite3.connect(":memory:", check_same_thread=False)
         else:
@@ -141,11 +142,13 @@ class Store:
 
         It takes SQLite's write lock at the start (`begin immediate`), so a write that reads first (a fact's
         created_at, an entity's aliases) sees no change from another process before it writes. A transaction opened
-        inside another is part of it: only the outer one commits, and a failure in either rolls back both."""
+        inside another is part of it: only the outer one commits, and a failure rolls back both when it leaves the outer
+        block."""
         with self._lock:
-            outer = not self.db.in_transaction
-            if outer:
+            outer = self._depth == 0
+            if outer and not self.db.in_transaction:  # a write sent through `query` has begun one already
                 self.db.execute("begin immediate")
+            self._depth += 1
             try:
                 yield self.db
                 if outer:
@@ -154,6 +157,8 @@ class Store:
                 if outer:
                     self.db.rollback()
                 raise
+            finally:
+                self._depth -= 1
 
     def query(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> list[Any]:
         """Rows for a read with `?` placeholders. Each row reads by column name (`row["id"]`) and turns into a dict."""
