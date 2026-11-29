@@ -615,14 +615,15 @@ class Factoid:
 
     def _add_stored_context(self, fact: Fact, context: list[Mention], replace: bool = False) -> None:
         """Give a stored fact each `context` mention whose entity it does not link yet, and with `replace` take off
-        the context it had that `context` leaves out, as a restated fact loses it. The index filters facts by entity,
-        so the fact is indexed again, with the vector the index has for it."""
+        the context its own document gave that `context` leaves out, as a restated fact loses it. The index filters
+        facts by entity, so the fact is indexed again, with the vector the index has for it."""
         kept = {m.entity_id for m in context}
-        gone = {m.entity_id for m in fact.mentions if replace and m.role == "context" and m.entity_id not in kept}
-        fact.mentions = [m for m in fact.mentions if not (m.role == "context" and m.entity_id in gone)]
+        gone = [m for m in fact.mentions if replace and m.role == "context" and m.entity_id not in kept
+                and m.document_id in (None, fact.document_id)]
+        fact.mentions = [m for m in fact.mentions if m not in gone]
         added = _add_context(fact, context)
         if added or gone:
-            self.store.drop_context(fact.id, sorted(gone))
+            self.store.drop_context(fact.id, fact.document_id, sorted({m.entity_id for m in gone}))
             self.store.add_mentions([{**vars(m), "fact_id": fact.id} for m in added])
             fact.vector = getattr(fact, "vector", None) or self.index.vectors(self.ns("facts"), [fact.id]).get(fact.id)
             self._index_fact(fact)
@@ -723,15 +724,14 @@ class Factoid:
 
     def begin_revision(self, document: Document) -> None:
         """Before a stored document is ingested again: keep its text as a revision, and note the facts that stand on
-        it and the standing facts it confirmed. They stay as they are while the new version is read, and
+        it and the facts it confirmed, whatever their status. They stay as they are while the new version is read, and
         `finish_revision` settles what the new version no longer states."""
         if document.id in self._revising or getattr(type(document), "key", None) is not None:
             return  # begun already, or a keyed table, whose rows update in place
         standing = self.store.standing_facts(document.id)
         if self.store.archive_revision(document.id) or standing:
             self._revising[document.id] = standing
-            confirmed = [r["id"] for r in self.store.facts_quoting(document.id)
-                         if r["document_id"] != document.id and r["status"] in ("current", "contradicted")]
+            confirmed = [r["id"] for r in self.store.facts_quoting(document.id) if r["document_id"] != document.id]
             self._witnessed[document.id] = {fact_id: [] for fact_id in confirmed}
 
     def retire_document_facts(self, document: Document) -> None:
@@ -765,17 +765,21 @@ class Factoid:
                   if q["document_id"] == document_id}
         again = {(q.passage_n, q.start, q.end, text_hash(q.text) if q.text else q.text_hash)
                  for new, _ in confirmations for q in new.quotes}
-        linked = {m["entity_id"] for m in self.store.mentions(fact_id) if m["document_id"] == document_id}
-        return bool(confirmations) and quotes == again and linked == {m.entity_id for _, c in confirmations for m in c}
+        mentions = self.store.mentions(fact_id)
+        own = {m["entity_id"] for m in mentions if m["document_id"] is None}  # what `_add_context` would not add
+        linked = {m["entity_id"] for m in mentions if m["document_id"] == document_id}
+        given = {m.entity_id for _, context in confirmations for m in context} - own
+        return bool(confirmations) and quotes == again and linked == given
 
     @activates
     def withdraw_document(self, document_id: str, reason: str = "") -> list[str]:
         """Take a document back. Its quotes and `context` mentions leave every fact, and a fact it owned passes to
-        the other document that quotes it that Factoid read first. A fact that stood and that no other document quotes
-        is replaced. What it superseded, ended, or corrected is restored, as when a fact is retracted, and so is what a
-        replaced fact did once its last quote leaves. Its chunks leave the store and the index, so chunk search no
-        longer finds them. Returns the ids of the facts it replaced. The document stays stored: ingest it with
-        `again=True` to read it again."""
+        the other document that quotes it that Factoid read first. A fact that no other document quotes is replaced,
+        unless a person retracted it, so it does not come back when what retired it is retracted. What a fact that
+        stood superseded, ended, or corrected is restored, as when a fact is retracted, and so is what a replaced fact
+        did once its last quote leaves. Its chunks leave the store and the index, so chunk search no longer finds them.
+        Returns the ids of the facts it replaced. The document stays stored: ingest it with `again=True` to read it
+        again, which makes new facts for what only it stated."""
         if self.store.document_row(document_id) is None:
             raise LookupError(f"no document {document_id} is stored; `factoid read FACT_ID` shows a fact's document")
         reason = reason or "its document was withdrawn"
@@ -783,10 +787,10 @@ class Factoid:
         for row in self.store.facts_quoting(document_id):
             if self._withdraw(row["id"], document_id, reason):
                 continue
-            if row["status"] in ("current", "contradicted"):
+            if row["status"] not in ("retracted", "replaced"):  # no document states it now
                 self.store.replace_fact(row["id"], None, reason)
                 replaced.append(row["id"])
-            if row["status"] in ("current", "contradicted", "replaced"):  # no document states it now
+            if row["status"] in ("current", "contradicted", "replaced"):  # what it did while it stood
                 self._undo_changes(row["id"])
         self.index.delete(self.ns("chunks"), self.store.delete_chunks(document_id))
         return replaced

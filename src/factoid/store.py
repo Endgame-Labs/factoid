@@ -310,11 +310,10 @@ class Store:
     # -- facts ----------------------------------------------------------------------------------------------
 
     def save_fact(self, row: dict[str, Any], quotes: list[dict[str, Any]], mentions: list[dict[str, Any]]) -> None:
-        """Save a fact. A re-save replaces the quotes and mentions of the documents it carries, its own included, and
+        """Save a fact. A re-save replaces the quotes and mentions of the documents it quotes, its own included, and
         keeps those other documents gave. A mention with no `document_id` counts as its own document's."""
         stamp = _now()
-        documents = sorted({row["document_id"], *(q["document_id"] for q in quotes),
-                            *(m["document_id"] for m in mentions if m.get("document_id"))})
+        documents = sorted({row["document_id"], *(q["document_id"] for q in quotes)})
         marks = _marks(len(documents))
         with self.tx() as db:
             before = db.execute("select created_at from facts where id = ?", (row["id"],)).fetchone()
@@ -414,11 +413,13 @@ class Store:
             self.event(db, "fact.updated", fact_id, withdrawn=document_id, reason=reason, **moved)
         return left
 
-    def drop_context(self, fact_id: str, entity_ids: list[str]) -> None:
-        """Take these entities' `context` mentions off a stored fact."""
+    def drop_context(self, fact_id: str, document_id: str | None, entity_ids: list[str]) -> None:
+        """Take the `context` mentions of these entities that a document gave off a stored fact. One with no
+        `document_id` counts as the fact's own document's."""
         with self.tx() as db:
-            db.executemany("delete from mentions where fact_id = ? and role = 'context' and entity_id = ?",
-                           [(fact_id, entity_id) for entity_id in entity_ids])
+            db.executemany("delete from mentions where fact_id = ? and role = 'context' and entity_id = ? and "
+                           "(document_id = ? or document_id is null)",
+                           [(fact_id, entity_id, document_id) for entity_id in entity_ids])
 
     def set_status(self, fact_id: str, status: str, event: str, **data: Any) -> None:
         with self.tx() as db:

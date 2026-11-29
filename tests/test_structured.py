@@ -277,7 +277,9 @@ def test_resolve_cells_lets_a_later_row_supersede_an_earlier_one(make_app, fake)
                         document_type=Games)
     rows = sorted(result.facts, key=lambda f: f.valid_from)
     assert [app.load_fact(f.id).status for f in rows] == ["current", "superseded", "current"]
-    recap = app.ingest(Raw("game,date,series,status\nG2,2022-06-06T00:00:00Z,Finals,the series is tied 1-1\n",
-                           uri="recaps.csv"), document_type=Recaps)
+    g2 = "game,date,series,status\nG2,2022-06-06T00:00:00Z,Finals,the series is tied 1-1\n"
+    recap = app.ingest(Raw(g2, uri="recaps.csv"), document_type=Recaps)
+    app.ingest(Raw(g2, uri="games.csv"), document_type=Games, again=True)  # the other feed's context stays
     warriors = app.store.entity_by_key("team", "Warriors")
     assert recap.facts == [] and warriors in {m.entity_id for m in app.load_fact(rows[-1].id).mentions}
+    assert rows[-1].id in {h.fact.id for h in app.search_facts("series", about=Entity.get(warriors))}

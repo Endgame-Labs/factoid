@@ -754,21 +754,27 @@ work and needs evals before any claim about its quality.
   before any is saved, so the list is almost always empty, and then `distinct` is not asked. A restatement goes on to
   resolve, where "duplicate" confirms the stored fact, so the second document leaves its quote and its context and
   restarts the clock (decision 52). A fact that links no entity is compared with the stored facts most like it.
-- A new version of a document takes its own quotes and context off a fact it no longer states. The fact is `replaced`
-  only when no other document quotes it. If the fact's own document leaves, the remaining witness that Factoid read
-  first owns it, and the fact takes that document's date. A `valid_from` at the old document's date moves with it.
+- A new version of a document takes its own quotes and context off a fact it no longer states. It does so for a fact
+  it confirmed whatever the fact's status, so a superseded fact that comes back stands only on the documents that
+  still state it. The fact is `replaced` only when no other document quotes it. If the fact's own document leaves, the
+  remaining witness that Factoid read first owns it, and the fact takes that document's date. A `valid_from` at the
+  old document's date moves with it. Factoid records nothing about where a `valid_from` came from, so one the text
+  states moves too when it equals the document's date, as "from 1 March 2025" does in a document dated 1 March 2025.
 - A new version that changes a fact another document still states does not replace it. Resolve's answer applies, as
   for any stored fact, so the new fact supersedes, ends, corrects, or contradicts it.
 - A new version that confirms a fact again swaps its old quotes and context for the new ones, so they do not pile up.
   One that confirms it with the same quotes and context changes nothing. A re-save of one document keeps the quotes
   and context other documents gave.
 - `withdraw_document(document_id, reason="")` takes a document back, and its quotes and context leave every fact. A
-  fact that still stood and that no other document quotes becomes `replaced`. What it superseded, ended, or corrected
-  is restored by decision 151's rule, and so is what a `replaced` fact did once its last quote leaves. A fact that no
+  fact that no other document quotes becomes `replaced`, unless a person retracted it, so a superseded one does not
+  come back when what superseded it is retracted. What a fact that still stood superseded, ended, or corrected is
+  restored by decision 151's rule, and so is what a `replaced` fact did once its last quote leaves. A fact that no
   document quotes no longer holds another fact retired. A retract still judges the claim, for every document.
 - Not changed: keyed structured tables update their rows in place, so a confirmation from one still adds to its old
   quotes. A new version that drops a claim's last witness replaces it as before, and restores nothing. A
-  confirmation still writes no event. A withdrawn document stays stored for `again=True`.
+  confirmation still writes no event. A withdrawn document stays stored for `again=True`, which reads it as new, so
+  a claim only it stated gets a new fact with a new id. A superseded fact that its own document's new version drops
+  keeps that document's quote, as before.
 - A withdrawn document's chunks leave the store and the index, so chunk search no longer finds them, and chunk
   search about an entity counts only documents with a standing fact about it. Ingesting the document with
   `again=True` brings them back.
@@ -1370,7 +1376,7 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   stores made before it get the column empty, and the owner's next save replaces those `context` mentions with its
   own. `store.withdraw` takes one document's quotes and context off a fact and hands the fact to the remaining witness
   with the earliest `document.saved` event, with the chunk that holds its first quote and its `source_datetime`.
-  `store.save_fact` replaces only the rows of the documents it saves. `_similar_facts` filters the index by
+  `store.save_fact` replaces only the rows of the documents it quotes. `_similar_facts` filters the index by
   `document_id`, so `distinct` sees only the fact's own document, and is not asked when it has nothing to list.
   `related_facts` drops its entity filter for a fact that links no entity. The API and exports give each `context`
   mention its `document_id`.
@@ -2024,6 +2030,8 @@ All dates are 2026-11-13 unless noted.
      facts most like it, since no entity narrows the search. `withdraw_document` takes a document back, and a fact it
      alone stated is undone as decision 151 undoes a retracted one. One new column, `mentions.document_id`. The cost on
      the fakes: five documents that repeat three claims take 31 model requests, against 19 before, one resolve request
-     per repeat, and keep 15 quotes, against 3. Not yet measured on real models: how many repeats now reach resolve and
-     merge, and how many resolve keeps as new facts.
+     per repeat, and keep 15 quotes, against 3. A fact that links no entity costs one resolve request once anything is
+     stored, so ten such facts that repeat nothing take 19 requests, against 10. Not yet measured on real models: how
+     many repeats now reach resolve and merge, how many resolve keeps as new facts, and how often a fact that links no
+     entity, now compared with stored facts about other things, supersedes or contradicts one of them.
 

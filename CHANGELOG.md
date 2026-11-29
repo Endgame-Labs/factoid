@@ -27,8 +27,9 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   `distinct` fact eval no longer lists other documents' facts, so a repeat goes to resolve and confirms the stored fact
   instead of being dropped, at one resolve request per repeat. `distinct` is not asked when it has nothing to list,
   which is most of the time. A fact that links no entity is compared with the stored facts most like it. New
-  `app.withdraw_document(document_id, reason="")` takes a document back, and undoes what a fact only it stated did. It
-  raises `LookupError` for a document that is not stored. Its chunks leave chunk search until it is ingested again with
+  `app.withdraw_document(document_id, reason="")` takes a document back, replaces each fact only it stated, a superseded
+  one too, and undoes what such a fact did while it stood. Reading it again makes new facts, with new ids. It raises
+  `LookupError` for a document that is not stored. Its chunks leave chunk search until it is ingested again with
   `again=True`, and chunk search about an entity counts only documents with a standing fact about it. Stores gain a
   `mentions.document_id` column on open, and the API and exports give it for each `context` mention.
 

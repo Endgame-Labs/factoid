@@ -149,9 +149,9 @@ def test_a_documents_new_version_replaces_its_own_quotes_on_a_fact_it_confirmed(
     app.document_classes.append(Note)
     _answer(fake, "duplicate", "pilot plan", "pilot plan")
     fact = _note(app, PLAN, "call.txt", ["A"]).facts[0]
-    _note(app, PLAN, "email.txt", ["B"])
+    _note(app, PLAN, "email.txt", ["B", "Vega"])  # Vega, which the plan names itself, adds no link
     seen = len(app.store.events_for(fact.id))
-    _note(app, PLAN + "\n\n" + CAP, "email.txt", ["B"])  # it states the plan just as before, so nothing changes
+    _note(app, PLAN + "\n\n" + CAP, "email.txt", ["B", "Vega"])  # it states the plan as before: nothing changes
     assert len(app.store.events_for(fact.id)) == seen
     _note(app, PLAN + "\n\n" + CAP, "email.txt", ["D"])  # the same quote, about another account
     assert (_about(app, "B", fact.id), _about(app, "D", fact.id)) == ((False, False), (True, True))
@@ -174,6 +174,42 @@ def test_a_fact_is_replaced_only_when_its_witnesses_drop_it_at_once(make_app, fa
     _note(app, CAP + ("\n\n" + PLAN if email_states_it else ""), "email.txt", ["B"])
     assert (Fact.get(fact.id).status, _witnesses(app, fact.id)) == (
         ("current", ["email.txt"]) if email_states_it else ("replaced", []))
+
+
+def test_a_fact_both_witnesses_drop_while_one_finishes_is_replaced(make_app, fake, monkeypatch):
+    app = build(make_app, fake)
+    app.document_classes.append(Note)
+    _answer(fake, "duplicate", "pilot plan", "pilot plan")
+    fact = _note(app, PLAN, "call.txt", ["A"]).facts[0]
+    _note(app, PLAN, "email.txt", ["B"])
+    inner = app._quoted_elsewhere
+
+    def quoted_elsewhere(fact_ids, document_id):  # the call has seen the email's quote when the email drops it
+        out = inner(fact_ids, document_id)
+        if fact.id in out:
+            monkeypatch.setattr(app, "_quoted_elsewhere", inner)
+            _note(app, CAP, "email.txt", ["B"])
+        return out
+
+    monkeypatch.setattr(app, "_quoted_elsewhere", quoted_elsewhere)
+    _note(app, CAP, "call.txt", ["A"])
+    assert (Fact.get(fact.id).status, _witnesses(app, fact.id)) == ("replaced", [])
+
+
+@pytest.mark.parametrize("withdrawn_last", [True, False])
+def test_a_superseded_fact_no_document_states_stays_retired(make_app, fake, withdrawn_last):
+    app = build(make_app, fake)
+    app.document_classes.append(Note)
+    _answer(fake, "duplicate", "pilot plan", "pilot plan")
+    fact = _note(app, PLAN, "call.txt", ["A"]).facts[0]
+    _note(app, PLAN, "email.txt", ["B"])
+    _answer(fake, "supersedes", "20 November", "10 November")
+    newer = _note(app, PLAN.replace("10 November", "20 November"), "memo.txt", ["C"]).facts[0]
+    _note(app, CAP, "email.txt", ["B"])  # the email's new version no longer states it
+    steps = [lambda: Fact.get(newer.id).retract("the memo was wrong"), lambda: app.withdraw_document(fact.document_id)]
+    for step in steps if withdrawn_last else steps[::-1]:
+        step()
+    assert (Fact.get(fact.id).status, _witnesses(app, fact.id)) == ("replaced", [])
 
 
 def test_the_witness_read_first_owns_the_fact_when_its_document_leaves(make_app, fake):

@@ -854,11 +854,17 @@ def test_withdrawing_a_document_takes_back_what_only_it_stated(make_app, fake):
     draft = _cap(app, "Vega's liability to Orion is capped at $2M.\n\nVega will deliver monthly to Orion.",
                  "2025-06-01T00:00:00Z", "b.txt")
     raised, monthly = draft.facts
+    _answer(fake, "contradicts", "never", "$2M")
+    never = _cap(app, "Vega's liability to Orion was never capped at $2M.", "2025-06-15T00:00:00Z", "d.txt").facts[0]
     _answer(fake, "duplicate", "monthly", "monthly")
     memo = _cap(app, "Vega will deliver monthly to Orion.", "2025-07-01T00:00:00Z", "c.txt")
     assert memo.duplicates == 1
     assert app.withdraw_document(draft.document.id, reason="b.txt was a draft") == [raised.id]
-    assert [Fact.get(f.id).status for f in (old, raised, monthly)] == ["current", "replaced", "current"]
+    assert [Fact.get(f.id).status for f in (old, raised, monthly, never)] == \
+        ["current", "replaced", "current", "current"]
+    undone = [json.loads(e["data"]) for f in (never, old) for e in app.store.events_for(f.id)
+              if e["type"] in ("fact.settled", "fact.restored")]  # what took it back was not a person's retract
+    assert [e.get("how", e.get("reason")) for e in undone] == ["replaced", f"{raised.id} was replaced"]
     monthly = Fact.get(monthly.id)
     assert monthly.document_id == memo.document.id and {q.document_id for q in monthly.quotes} == {memo.document.id}
     assert monthly.source_datetime.date().isoformat() == monthly.valid_from.date().isoformat() == "2025-07-01"
@@ -874,7 +880,7 @@ def test_withdrawing_a_document_undoes_a_claim_its_new_version_dropped(make_app,
                   "2025-06-01T00:00:00Z", "b.txt").facts[0]
     _cap(app, "Vega will deliver monthly to Orion.", "2025-06-01T00:00:00Z", "b.txt")  # the new version drops $2M
     assert [Fact.get(f.id).status for f in (old, raised)] == ["superseded", "replaced"]
-    app.withdraw_document(raised.document_id)
+    assert raised.id not in app.withdraw_document(raised.document_id)  # the new version replaced it already
     assert Fact.get(old.id).status == "current"
 
 
