@@ -300,7 +300,8 @@ class Store:
     def replace_fact(self, fact_id: str, by: str | None, reason: str, replaced_at: str) -> None:
         """No document states the fact any more: a newer version of its document changed it (`by` the fact that says
         it now) or dropped it, or its documents were withdrawn. Apart from `retracted`, which a person sets.
-        `replaced_at` is when, as the source tells it: the new version's date, or the withdrawal's time."""
+        `replaced_at` is when, as the source tells it: the replacing fact's date (a table row's own, for a cell), the
+        new version's date for a fact it dropped, or the withdrawal's time."""
         with self.tx() as db:
             db.execute("update facts set status = 'replaced', updated_at = ? where id = ?", (_now(), fact_id))
             self.event(db, "fact.replaced", fact_id, reason=reason, replaced_at=replaced_at,
