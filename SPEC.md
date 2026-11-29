@@ -489,9 +489,9 @@ class CallTranscript(ProseDocument):
 - A generation prompt shows a document's title, `context()` values, what it is about, and a chunk's situation as one
   line of JSON that it calls data. JSON escapes quotes and control characters, and U+2028, U+2029, and U+0085 are
   escaped too, so no value can end the line. The `struct parser` prompt shows the file, its columns, and its first
-  rows the same way, one line each, and its starting class writes each name as a JSON string, which is also Python.
-- A project's `link_question` is rendered when its class is defined, with only `key`, so wording that uses another
-  field fails then, naming the class. Wording set on the class later fails the same way when it is first asked.
+  rows the same way, one line each.
+- A project's `link_question` is rendered once when its class is defined, with only `key`, so wording that uses
+  another field fails then, naming the class.
 
 ### Chunking
 
@@ -1391,9 +1391,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
 - **`situate`:** the setting `situate = True` runs the built-in step (`situate_chunk`); a method named `situate` on a
   class replaces it.
 - **Names as data** (decision 153, Proposed). `templates.as_data` writes the line of JSON, leaving out empty values.
-  The link, claim, and replaced-section questions name their subject by key. `Entity._link_wording` renders
-  `link_question` with `key` alone and raises `ValueError` on any other field, from `__init_subclass__` with
-  `key="E0"` and at each ask.
+  The link, claim, and replaced-section questions name their subject by key. `Entity.__init_subclass__` renders
+  `link_question` with `key="E0"` and raises `ValueError` on any other field.
 - **A duplicate** adds its quotes to the stored fact, which restarts its clock, with no fact event. It also links the
   stored fact to each of its document's `context` entities that the fact does not link yet, with an `entity.linked`
   event each, and indexes the fact again with the vector it has, so search finds it under that entity (decision 117).

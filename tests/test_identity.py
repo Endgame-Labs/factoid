@@ -8,15 +8,9 @@ from factoid import Entity, Fact
 META = {"signed_at": "2025-03-01T00:00:00Z"}
 
 
-def test_a_link_question_is_checked_when_its_class_is_defined_and_when_it_is_asked(make_app, fake, monkeypatch):
-    old = 'Is it "{{ entity.name }}"?'
+def test_a_link_question_is_checked_when_its_class_is_defined():
     with pytest.raises(ValueError, match=r"OldWording.link_question: 'entity' is undefined.*\{\{ key \}\}"):
-        type("OldWording", (Entity,), {"__doc__": "A company.", "link_question": old})
-    app = build(make_app, fake)
-    monkeypatch.setattr(Company, "link_question", old)  # set after the class is defined, as `--vary` does
-    Company.create("Vega Corp")  # close to "Vega", so the link question is asked
-    with pytest.raises(ValueError, match=r"Company.link_question: 'entity' is undefined.*\{\{ key \}\}"):
-        app.ingest_text("Vega's liability to Orion is capped at $1M.", document_type=Contract, metadata=META)
+        type("OldWording", (Entity,), {"__doc__": "A company.", "link_question": 'Is it "{{ entity.name }}"?'})
 
 
 def test_an_outside_system_keeps_entities_in_step(make_app, fake):

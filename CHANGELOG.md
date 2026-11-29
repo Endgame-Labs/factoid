@@ -52,11 +52,9 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   document's title, `context()` values, what it is about, and a chunk's situation, and the `struct parser` prompt
   with the file's name, columns, and cells. Each question now names what it asks about by its key in the state, and
   each prompt shows those values as lines of JSON that it calls data, with every character that ends a line escaped.
-  The parser prompt's starting class writes each name from the file as a JSON string, which is also Python.
   `link_question` is rendered with `key`, the candidate's key, in place of `mention`, `kind`, and `entity`. Wording
-  that uses them raises `ValueError` naming the class, when the class is defined or, for wording set later, when it
-  is asked. The extract and repair templates also get `details`, the line of JSON, and `factoid.templates.as_data`
-  makes one for a project's own template.
+  that uses them raises `ValueError` when its class is defined, naming the class. The extract and repair templates
+  also get `details`, the line of JSON, and `factoid.templates.as_data` makes one for a project's own template.
 
 ## 0.1.31 (2026-11-27)
 
