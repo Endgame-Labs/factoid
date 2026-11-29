@@ -23,7 +23,7 @@ from typing import Any, TypeVar
 
 from .dates import format_datetime, now, parse_datetime
 from .document import Document, ProseDocument, Raw, Replacement, UnclaimedDocument, classify_raw
-from .entity import Entity
+from .entity import Entity, join_by_name
 from .fact import Fact, Mention, Quote
 from .fact_evals import EvalResult
 from .judge import Noul
@@ -340,21 +340,26 @@ class Factoid:
         return saved
 
     def _context_mentions(self, document: Document) -> list[Mention]:
-        """The document's `context_entities`, linked by key, or created: no model call. Only one with no keys is linked
-        by exact name, so a thing that shares another's name but not its keys stays apart."""
+        """The document's `context_entities`, linked by key, then by exact name, or created: no model call. One with
+        keys joins a same-named entity only when that entity has no value for them (`join_by_name`)."""
         hook = getattr(document, "context_entities", None)
         out = []
         for given in (hook() if hook else []):
             klass = self.entity_class(given.kind) if given.kind else Entity
-            entity_id = next((found for key, value in given.keys.items()
-                              if (found := self.store.entity_by_key(key, str(value)))), None)
-            if entity_id is None and not given.keys:
+            keys = {k: str(v) for k, v in given.keys.items()}
+            entity_id = next((found for key, value in keys.items() if (found := self.store.entity_by_key(key, value))),
+                             None)
+            if entity_id is None and keys:
+                entity_id = join_by_name(klass, given.text, keys)
+            elif entity_id is None:
                 entity_id = next((r["id"] for r in self.store.entities_named(given.text)
                                   if r["name"].lower() == given.text.lower()
                                   and (klass is Entity or r["class"] == stored_name(klass))), None)
             if entity_id is None:
                 kind = given.kind if klass is Entity else None
-                entity_id = klass.create(given.text, kind=kind, keys={k: str(v) for k, v in given.keys.items()}).id
+                entity_id = klass.create(given.text, kind=kind, keys=keys).id
+            # the name in the document's own text is this entity, not another of the same name
+            self.document_entities.setdefault(document.id, {})[" ".join(given.text.lower().split())] = entity_id
             out.append(Mention(text=given.text, kind=given.kind, role="context", entity_id=entity_id,
                                method="context", confidence=1.0, document_id=document.id))
         return out

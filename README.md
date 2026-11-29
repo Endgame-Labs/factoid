@@ -411,7 +411,8 @@ A templated cell comes from the data with no model call, so its fact skips fact 
 traits and time properties. A row's date comes from the `when` column, or from the document's `source_datetime` if that
 column is empty. `key` and `when` do not need to be in `columns`. `Identity` takes an optional `name` template for
 entities Factoid creates, such as `Identity(Company, "company_id", name="{company_name}")`. Without `name`, Factoid uses
-the cell's value as the entity's name. To turn records from an API or a database into a document, call
+the cell's value as the entity's name. A key no entity has joins the entity with exactly that name, if it has no value
+for the key, and makes a new entity otherwise. To turn records from an API or a database into a document, call
 `ContractRegister.from_records(records, uri="crm:contracts")`.
 
 Factoid matches a tabular file to a structured class by its header first, with the decision model as a fallback. The
@@ -584,9 +585,10 @@ kept.
 A fact from a call note often does not name the account the note is about ("The rep agreed to send a pilot plan."). A
 document class can say what it is about with `context_entities()`. It returns mentions with a name, a kind, and keys,
 such as `Mention("Brightwater Logistics", kind="Account", keys={"crm_id": "001A"})`. Each mention is linked by key,
-or created. Only a mention with no keys is linked by exact name, so two accounts called "Acme" with different keys
-stay two entities. No model call is made. Every fact from the document gets the entity as a `context` link. The
-extractor is asked to name the entity in facts about it.
+then by exact name, or created. A mention with keys joins an entity of that name only when the entity has no value
+for those keys. So "Vega" found in a contract and a note's "Vega" with a CRM id are one entity, and two accounts called
+"Acme" with different ids are two. No model call is made. Every fact from the document gets the entity as a
+`context` link. The extractor is asked to name the entity in facts about it, and that name links to it.
 
 Untyped entities are kept, linked, and searchable. `factoid entities kinds` lists untyped kinds by entity and fact
 count. `factoid entities merge KEEP GONE` folds one entity into another. `factoid entities split` moves chosen facts to

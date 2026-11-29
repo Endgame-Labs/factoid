@@ -657,6 +657,11 @@ class Store:
         row = self.one("select entity_id from entity_keys where key = ? and value = ?", (key, _norm(value)))
         return row["entity_id"] if row else None
 
+    def entity_keys(self, entity_id: str) -> dict[str, str]:
+        """The keys an entity has, each with its value."""
+        return {r["key"]: r["value"] for r in self.query("select key, value from entity_keys where entity_id = ?",
+                                                          (entity_id,))}
+
     def entities_named(self, name: str) -> list[Any]:
         name = _norm(name)
         rows = self.query("select * from entities where merged_into is null and lower(name) = ? order by rowid",
