@@ -19,7 +19,7 @@ from .fact_evals import DecisionFloors, EvalResult, FactEval, Nli
 from .judge import Choice, Judgments, Noul, Question
 from .runtime import ModelCalls, Registered, current, stored_name
 from .steps import run_step
-from .templates import Template, builtin, render
+from .templates import Template, as_data, builtin, render
 from .trait import FactTrait
 from .validity import EXPIRES, LIFETIME_RANGES, validity
 
@@ -353,8 +353,10 @@ class Fact(Registered, ModelCalls):
         document, wording = None, type(self).repair_prompt
         guidance = [type(self).repair_guidance.strip()]
         if self.document is not None:
-            document = {"type": self.document.type, "title": self.document.title,
-                        "context": self.document.context(), "text_before": self.document.text_before(self)}
+            title, context = self.document.title, self.document.context()
+            document = {"type": self.document.type, "title": title, "context": context,
+                        "details": as_data({"title": title, "context": context}),
+                        "text_before": self.document.text_before(self)}
             wording = getattr(type(self.document), "repair_prompt", None) or wording
             guidance.insert(0, str(getattr(type(self.document), "repair_guidance", "")).strip())
         trim = any(name.endswith(".grounded") for name in result.failed)  # says more than its passages

@@ -515,7 +515,7 @@ class Factoid:
         candidates = candidates[:12]
         keys = [f"N{i + 1}" for i in range(len(candidates))]
         state = {"section": section, "old_fact": old.text, "new_facts": {k: f.text for k, f in zip(keys, candidates)}}
-        questions = {k: Noul(f"Section {section} was replaced as a whole. Does new fact {k} replace what the old fact "
+        questions = {k: Noul(f"The section was replaced as a whole. Does new fact {k} replace what the old fact "
                              "says: the same term, right, duty, amount, or rule, now worded or set differently?")
                      for k in keys}
         with labelled("replace_sections"):
@@ -912,7 +912,7 @@ class Factoid:
         keys = [f"F{i + 1}" for i in range(len(facts))]
         state = {"entity": {"name": entity.name, "kind": entity.kind},
                  "facts": {k: f.text for k, f in zip(keys, facts)}}
-        questions = {k: Noul(f"Is fact {k} about {entity.name}?") for k in keys}
+        questions = {k: Noul(f"Is fact {k} about the entity?") for k in keys}
         with labelled("claim"):
             judgments = self.client.ask(state, questions)
         claimed = 0
