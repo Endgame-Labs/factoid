@@ -37,6 +37,19 @@ def test_each_fact_carries_what_its_document_is_about(make_app, fake):
     assert {f.id for f in account.facts()} == {f.id for f in (*first.facts, *second.facts)}
 
 
+def test_two_things_with_one_name_and_different_keys_stay_apart(make_app, fake):
+    app = build(make_app, fake)
+    app.document_classes.append(CallNote)
+    facts = {}
+    for crm_id, text in (("001A", "The rep agreed to send a pilot plan."), ("009Z", "Security signs off first.")):
+        meta = {"signed_at": "2026-11-01T00:00:00Z", "account": "Acme", "crm_id": crm_id}
+        result = app.ingest_text(text, document_type=CallNote, metadata=meta, uri=f"note-{crm_id}.txt")
+        facts[crm_id] = {f.id for f in result.facts}
+    ids = {crm_id: app.store.entity_by_key("crm_id", crm_id) for crm_id in facts}
+    assert None not in ids.values() and len(set(ids.values())) == 2
+    assert {crm_id: {f.id for f in Company.get(i).facts()} for crm_id, i in ids.items()} == facts
+
+
 def test_a_duplicate_brings_its_documents_context_to_the_stored_fact(make_app, fake):
     app = build(make_app, fake)
     app.document_classes.append(CallNote)

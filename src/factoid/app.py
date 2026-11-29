@@ -338,14 +338,15 @@ class Factoid:
         return saved
 
     def _context_mentions(self, document: Document) -> list[Mention]:
-        """The document's `context_entities`, linked by key, then by exact name, or created: no model call."""
+        """The document's `context_entities`, linked by key, or created: no model call. Only one with no keys is linked
+        by exact name, so a thing that shares another's name but not its keys stays apart."""
         hook = getattr(document, "context_entities", None)
         out = []
         for given in (hook() if hook else []):
             klass = self.entity_class(given.kind) if given.kind else Entity
             entity_id = next((found for key, value in given.keys.items()
                               if (found := self.store.entity_by_key(key, str(value)))), None)
-            if entity_id is None:
+            if entity_id is None and not given.keys:
                 entity_id = next((r["id"] for r in self.store.entities_named(given.text)
                                   if r["name"].lower() == given.text.lower()
                                   and (klass is Entity or r["class"] == stored_name(klass))), None)

@@ -582,8 +582,9 @@ kept.
 A fact from a call note often does not name the account the note is about ("The rep agreed to send a pilot plan."). A
 document class can say what it is about with `context_entities()`. It returns mentions with a name, a kind, and keys,
 such as `Mention("Brightwater Logistics", kind="Account", keys={"crm_id": "001A"})`. Each mention is linked by key,
-then by exact name, or created. No model call is made. Every fact from the document gets the entity as a `context`
-link. The extractor is asked to name the entity in facts about it.
+or created. Only a mention with no keys is linked by exact name, so two accounts called "Acme" with different keys
+stay two entities. No model call is made. Every fact from the document gets the entity as a `context` link. The
+extractor is asked to name the entity in facts about it.
 
 Untyped entities are kept, linked, and searchable. `factoid entities kinds` lists untyped kinds by entity and fact
 count. `factoid entities merge KEEP GONE` folds one entity into another. `factoid entities split` moves chosen facts to
