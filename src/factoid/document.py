@@ -21,7 +21,7 @@ from .fact_evals import FactEval
 from .judge import Choice, Judgments, Noul, Question, questions_of
 from .runtime import ModelCalls, Registered, current, stored_name
 from .steps import SKIPPED, run_step
-from .templates import Template, as_data, builtin, render
+from .templates import Template, builtin, render
 
 if TYPE_CHECKING:
     from .app import Factoid
@@ -412,14 +412,12 @@ class ProseDocument(Document):
         `return super().extract(chunk, thread=summary)`.
         """
         dated = self.dated()
-        context, about = self.context(), [m.text for m in self.context_entities()]
         prompt = render(
             type(self).extract_prompt,
             document={"type": self.type, "title": self.title, "text": self.text,
                       "source_datetime": format_datetime(dated) if dated else None},
-            context=context,
-            about=about,
-            details=as_data({"title": self.title, "context": context, "about": about}),
+            context=self.context(),
+            about=[m.text for m in self.context_entities()],
             situation=chunk.situation,
             guidance=self.extraction_guidance(),
             passages=chunk.passages,

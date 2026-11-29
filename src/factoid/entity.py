@@ -58,9 +58,10 @@ class Entity(Registered, ModelCalls):
     #: The probability the link question must reach to link a mention to an existing entity. None takes the decision
     #: model's value from `MODEL_LINK`, else 0.6.
     link_threshold: ClassVar[float | None] = None
-    #: Asked when a mention may match an existing entity. `key` names the candidate in the question's state, which
-    #: holds the mention and each candidate as data.
-    link_question: ClassVar[str] = "Is the mention the same thing as candidate {{ key }}?"
+    #: Asked when a mention may match an existing entity.
+    link_question: ClassVar[str] = (
+        "Is the mention \"{{ mention }}\" the same {{ kind }} as \"{{ entity.name }}\"?"
+    )
     #: Guidance for discovery: what belongs in this class.
     discovery_guidance: ClassVar[str] = ""
 
@@ -285,7 +286,8 @@ def link_mention(mention: Mention, fact: Fact) -> None:
         questions = {}
         for i, row in enumerate(candidates):
             cls = app.entity_class(row["class"])
-            wording = render(cls.link_question, key=f"E{i}")
+            wording = render(cls.link_question, mention=mention.text, kind=row["kind"] or "thing",
+                             entity={"name": row["name"]})
             questions[f"E{i}"] = Noul(wording.strip())
         state = {"fact": fact.text, "mention": mention.text, "mention_kind": mention.kind,
                  "mention_aliases": mention.aliases,

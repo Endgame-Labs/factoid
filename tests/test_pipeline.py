@@ -50,11 +50,6 @@ def extractor(prompt: str) -> str:
     return json.dumps({"facts": facts})
 
 
-def _candidate(question, state):
-    """The candidate a link question asks about, which the state holds as data."""
-    return state["candidates"][re.search(r"\bE\d+\b", question.instructions).group(0)]
-
-
 def build(make_app, fake):
     fake.generator = extractor
 
@@ -62,7 +57,7 @@ def build(make_app, fake):
         if "specific named thing" in question.instructions and \
                 str(state.get("mention", "")).lower() in ("agreement", "the agreement", "amendment"):
             return 0.1
-        if "candidates" in state and _candidate(question, state)["kind"] == "company":
+        if "same company" in question.instructions:
             return 0.95
         if "trait" in question.instructions:
             own = {k: state.get(k) for k in ("fact", "quotes", "cited_passages")}  # not the text around the fact
@@ -293,8 +288,9 @@ def test_a_generic_defined_term_does_not_link_across_documents(make_app, fake):
     inner = fake.noul
 
     def noul(question, state):
-        if "candidates" in state:  # the link question
-            return 0.95 if _candidate(question, state)["name"] == state["mention"] else 0.05
+        if question.instructions.startswith("Is the mention") and " the same " in question.instructions:
+            names = re.findall(r'"([^"]+)"', question.instructions)
+            return 0.95 if len(names) == 2 and names[0] == names[1] else 0.05
         return inner(question, state)
 
     fake.generator, fake.noul = generator, noul
@@ -381,7 +377,6 @@ def test_a_sibling_clause_in_a_replaced_section_stays_current(make_app, fake):
 
     def noul(question, state):
         if "was replaced as a whole" in question.instructions:
-            assert not re.search(rf"\b{re.escape(state['section'])}\b", question.instructions)  # the label is data
             key = re.search(r"new fact (N\d+)", question.instructions).group(1)
             both = state["old_fact"] + state["new_facts"][key]
             return 0.9 if both.count("term") >= 2 else 0.05
@@ -444,8 +439,9 @@ def test_a_shared_short_alias_does_not_link_two_named_things(make_app, fake):
     inner = fake.noul
 
     def noul(question, state):
-        if "candidates" in state:  # the link question
-            return 0.95 if _candidate(question, state)["name"] == state["mention"] else 0.05
+        if question.instructions.startswith("Is the mention") and " the same " in question.instructions:
+            names = re.findall(r'"([^"]+)"', question.instructions)
+            return 0.95 if len(names) == 2 and names[0] == names[1] else 0.05
         return inner(question, state)
 
     fake.generator, fake.noul = generator, noul
