@@ -766,8 +766,9 @@ def test_an_end_closes_the_old_fact_at_the_new_one(make_app, fake):
 
 
 @pytest.mark.parametrize("answer", ["supersedes", "ends", "corrects"])
-def test_retracting_a_fact_restores_what_it_superseded_ended_or_corrected(make_app, fake, answer):
+def test_retracting_a_fact_restores_what_it_superseded_ended_or_corrected(make_app, fake, monkeypatch, answer):
     app = build(make_app, fake)
+    monkeypatch.setattr(SourceFact, "after_restore", lambda self, result=None: None, raising=False)
     _answer(fake, answer, "$2M", "$1M")
     old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
     app.store.set_fields(old.id, valid_until="2027-03-01T00:00:00Z")  # the cap had an end date of its own
@@ -790,6 +791,18 @@ def test_retracting_a_superseded_fact_then_what_superseded_it_restores_the_first
     assert Fact.get(one.id).status == "superseded"  # $3M still supersedes $2M, so nothing comes back yet
     Fact.get(three.id).retract("c.txt was a draft")  # and a person's retract of $2M is never undone
     assert [Fact.get(f.id).status for f in (one, two, three)] == ["current", "retracted", "retracted"]
+
+
+def test_retracting_two_facts_that_retired_each_other_ends(make_app, fake):
+    app = build(make_app, fake)
+    one = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    Fact.get(one.id).supersede(Fact.get(three.id))
+    Fact.get(three.id).supersede(Fact.get(one.id))
+    Fact.get(one.id).restore()
+    Fact.get(three.id).retract("b.txt was a draft")
+    Fact.get(one.id).retract("a.txt was a draft")
+    assert [Fact.get(f.id).status for f in (one, three)] == ["retracted", "retracted"]
 
 
 @pytest.mark.parametrize("first", ["b.txt", "c.txt"])

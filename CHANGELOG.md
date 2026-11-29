@@ -11,8 +11,8 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   `contradicted` with no open pair. A contradiction the retracted fact settled as new evidence is open again.
   `fact.superseded` and `fact.ended` events gain `previous_valid_until`, and a restore writes `fact.restored` and
   `fact.updated` events, which exports pick up.
-- **`Fact.restore(reason)` runs as a step.** Its hooks get the reason first, as `after_restore(self, reason,
-  result=None)`. A hook written as `after_restore(self, result=None)` raises `TypeError`, after the retract is stored.
+- **`Fact.restore` takes an optional reason**, which its `fact.restored` event records. A retract's undo calls it
+  directly, as `retract` is called, so a project's `before_restore` and `after_restore` hooks are not run with it.
 
 ## 0.1.31 (2026-11-27)
 
