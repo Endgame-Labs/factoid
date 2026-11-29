@@ -783,7 +783,7 @@ def test_an_end_closes_the_old_fact_at_the_new_one(make_app, fake):
 @pytest.mark.parametrize("answer", ["supersedes", "ends", "corrects"])
 def test_retracting_a_fact_restores_what_it_superseded_ended_or_corrected(make_app, fake, monkeypatch, answer):
     app = build(make_app, fake)
-    monkeypatch.setattr(SourceFact, "after_restore", lambda self, result=None: None, raising=False)
+    monkeypatch.setattr(SourceFact, "restore", lambda self: Fact.restore(self))  # a project's override, main's way
     _answer(fake, answer, "$2M", "$1M")
     old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
     app.store.set_fields(old.id, valid_until="2027-03-01T00:00:00Z")  # the cap had an end date of its own
@@ -818,6 +818,30 @@ def test_retracting_two_facts_that_retired_each_other_ends(make_app, fake):
     Fact.get(three.id).retract("b.txt was a draft")
     Fact.get(one.id).retract("a.txt was a draft")
     assert [Fact.get(f.id).status for f in (one, three)] == ["retracted", "retracted"]
+
+
+def test_a_restored_fact_gets_the_end_date_its_document_gave_last(make_app, fake):
+    app = build(make_app, fake)
+
+    def extractor(prompt):  # the cap's own end date: 2027, or 2028 once its document says so
+        until = "2028-01-01T00:00:00Z" if "2028" in prompt else "2027-01-01T00:00:00Z"
+        return json.dumps({"facts": [
+            {"text": text, "passages": [int(n)], "valid_until": until if "$1M" in text else None,
+             "mentions": [{"name": "Vega", "kind": "company", "role": "subject"},
+                          {"name": "Orion", "kind": "company", "role": "about"}]}
+            for n, text in re.findall(r"^\[(\d+)\] (.+)$", prompt, re.M)]})
+
+    fake.generator = extractor
+    cap = "Vega's liability to Orion is capped at $1M."
+    old = _cap(app, cap, "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    _answer(fake, "supersedes", "$3M", "$1M")
+    Fact.get(_cap(app, cap.replace("$1M", "$3M"), "2025-06-01T00:00:00Z", "b.txt").facts[0].id).retract("a draft")
+    _answer(fake, "unrelated", "-", "-")
+    _cap(app, cap + "\n\nThe term was extended to 2028.", "2025-07-01T00:00:00Z", "a.txt")  # restates it
+    _answer(fake, "supersedes", "$5M", "$1M")
+    Fact.get(_cap(app, cap.replace("$1M", "$5M"), "2025-08-01T00:00:00Z", "c.txt").facts[0].id).retract("a draft")
+    restored = Fact.get(old.id)
+    assert restored.status == "current" and restored.valid_until.year == 2028
 
 
 @pytest.mark.parametrize("first", ["b.txt", "c.txt"])

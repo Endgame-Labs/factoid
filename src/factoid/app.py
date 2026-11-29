@@ -1260,7 +1260,8 @@ class Factoid:
             since = max((i for i, e in enumerate(events) if e["type"] == "fact.restored"), default=-1)
             first = next((json.loads(e["data"]) for e in events[since + 1:]
                           if e["type"] in ("fact.superseded", "fact.ended")), None)
-            older.restore(f"{fact_id} was {status}")  # not run_step: restore hooks take no reason
+            # through the store, as `settle` does: an undo runs no project override or hook
+            self.store.set_status(older.id, "current", "restored", reason=f"{fact_id} was {status}")
             if first is not None:  # a correction alone left the end date as it was
                 self.store.set_fields(older.id, valid_until=first.get("previous_valid_until"))
             for d in (json.loads(e["data"]) for e in events if e["type"] == "fact.settled"):

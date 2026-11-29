@@ -564,8 +564,8 @@ class Fact(Registered, ModelCalls):
         if row is not None and row["status"] in ("current", "contradicted"):
             app._undo_changes(self.id)
 
-    def restore(self, reason: str = "") -> None:
-        current().store.set_status(self.id, "current", "restored", **({"reason": reason} if reason else {}))
+    def restore(self) -> None:
+        current().store.set_status(self.id, "current", "restored")
         self.status = "current"
 
     def _trait_hooks(self, name: str, other: Fact) -> None:

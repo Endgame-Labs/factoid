@@ -18,8 +18,8 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   `contradicted` with no open pair. A contradiction the retracted fact settled as new evidence is open again.
   `fact.superseded` and `fact.ended` events gain `previous_valid_until`, and a restore writes `fact.restored` and
   `fact.updated` events, which exports pick up.
-- **`Fact.restore` takes an optional reason**, which its `fact.restored` event records. A retract's undo calls it
-  directly, as `retract` is called, so a project's `before_restore` and `after_restore` hooks are not run with it.
+- **An undo runs no project code.** It restores a fact through the store, with the reason on its `fact.restored`
+  event, so a project's `restore` override and its `before_restore` and `after_restore` hooks do not run then.
 - **A fact stands while any document states it.** Each document that states a fact is a witness, with its own quotes and
   `context` links. A document's new version takes off only its own quotes and links, and a fact is `replaced` only when
   no document quotes it. If its own document leaves, the witness Factoid read first owns it, with that document's date.
