@@ -133,6 +133,15 @@ def test_retracting_both_facts_that_retired_a_side_reopens_its_pair(make_app, fa
     assert len(app.contradictions()) == 1
 
 
+def test_withdrawing_the_evidence_reopens_the_contradiction_it_settled(make_app, fake):
+    app, one, three = _contradicting(make_app, fake)
+    _answer(fake, "supersedes", "$5M", "$3M")
+    five = app.ingest_text(OTHER.replace("$3M", "$5M"), document_type=app.document_classes[0], uri="d.txt",
+                           metadata={"signed_at": "2025-06-01T00:00:00Z"}).facts[0]
+    app.withdraw_document(five.document_id)  # no other document states $5M, so it is replaced with no quote
+    assert [Fact.get(f.id).status for f in (one, three)] == ["contradicted", "contradicted"]
+
+
 def test_a_pair_a_person_settled_after_it_reopened_stays_settled(make_app, fake):
     app, one, three = _contradicting(make_app, fake)
     for n, (cap, uri) in enumerate((("$5M", "d.txt"), ("$7M", "e.txt"))):
