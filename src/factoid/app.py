@@ -1130,10 +1130,10 @@ class Factoid:
         if not self.store.settle(fact_id, other_id, dropped=dropped, **data):
             raise LookupError(f"no open contradiction between {fact_id} and {other_id}")
         if row is not None and row["status"] in ("current", "contradicted"):
-            self.undo_retracted(dropped)
+            self.undo_changes(dropped)
 
-    def undo_retracted(self, fact_id: str) -> None:
-        """Undo what a fact did while it stood, now that it is retracted. Its open contradictions are settled. Each
+    def undo_changes(self, fact_id: str) -> None:
+        """Undo what a fact changed while it stood, now that it is retracted. Its open contradictions are settled. Each
         fact it superseded, ended, or corrected that still has that status is restored, with the end date it had,
         unless a fact that is not retracted still supersedes, ends, or corrects it. A `replaces` relation, from a
         document's new version, is left alone."""
