@@ -242,6 +242,9 @@ def test_resolve_cells_lets_a_later_row_supersede_an_earlier_one(make_app, fake)
             "status": "In the {series} series, {status}.",
         }
 
+        def context_entities(self):  # every row shares it, so it must not decide what a row is compared with
+            return [Mention("Celtics", keys={"team": "Celtics"})]
+
     def choice(question, state, name):
         options = [k for k, _ in question.options]
         if name.startswith("F"):
@@ -251,8 +254,8 @@ def test_resolve_cells_lets_a_later_row_supersede_an_earlier_one(make_app, fake)
     fake.choice = choice
     app = make_app(documents=[Games], entities=[Series], facts=[Fact])
     result = app.ingest(Raw("game,date,series,status\n"
+                            "E7,2022-05-29T01:00:00Z,East,the Celtics win 4-3\n"
                             "G1,2022-06-03T01:00:00Z,Finals,the Celtics lead 1-0\n"
                             "G2,2022-06-06T00:00:00Z,Finals,the series is tied 1-1\n", uri="games.csv"))
-    first, second = sorted(result.facts, key=lambda f: f.valid_from)
-    assert app.load_fact(first.id).status == "superseded"
-    assert app.load_fact(second.id).status == "current"
+    rows = sorted(result.facts, key=lambda f: f.valid_from)
+    assert [app.load_fact(f.id).status for f in rows] == ["current", "superseded", "current"]

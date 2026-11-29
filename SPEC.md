@@ -1095,7 +1095,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   and `Ignore` columns; CSV, TSV, JSONL, JSON arrays, and `from_records`. Choices the spec left open:
   - A templated cell's fact skips the fact evals and resolve, since no model wrote it. A class that reports a
     changing state row by row (a series score after each game) sets `resolve_cells = True`, and its cell facts then
-    go through resolve like extracted ones. It still runs classify,
+    go through resolve like extracted ones. They get the document's `context` links after resolve, since every row
+    shares them, so a row is compared only with facts that share its own entities. It still runs classify,
     validate, and assess, so it gets traits and time properties. Its quote is the cell: the row number as the
     passage, the column as the section, and the row's span in the file.
   - The row key and column are kept in the fact's `scores["cell"]`, which is how a re-import finds the fact to

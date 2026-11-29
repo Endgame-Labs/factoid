@@ -455,11 +455,11 @@ class Factoid:
         saved = []
         for fact in fresh:
             run_step(fact, "link")
-            _add_context(fact, context)
             if fact.id in replaces:
                 run_step(fact, "supersede", replaces[fact.id])
             elif resolving and not self._resolve(fact, context):
                 continue
+            _add_context(fact, context)  # after resolve: every row shares it, so it would make each row a candidate
             run_step(fact, "save")
             saved.append(fact)
         return saved
