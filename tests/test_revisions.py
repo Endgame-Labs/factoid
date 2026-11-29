@@ -121,6 +121,9 @@ def test_a_fact_stands_while_another_document_states_it(make_app, fake):
     _note(app, PLAN, "email.txt", ["A", "B"])
     _note(app, PLAN + "\n\n" + CAP, "call.txt", ["A", "C"])  # restated: the email's quote and links stay
     assert sorted(_witnesses(app, fact.id)) == ["call.txt", "email.txt"] and _about(app, "B", fact.id) == (True, True)
+    b = Company.get(app.store.entity_by_key("crm_id", "B"))
+    assert {app.store.document_row(h["document_id"])["uri"] for h in app.search_chunks("pilot", about=b)} == \
+        {"email.txt"}  # only the email gave B
     [exported] = [f for f in exports.changes(app, 0, app.store.last_event()).facts if f["id"] == fact.id]
     given = {("A", "call.txt"), ("C", "call.txt"), ("A", "email.txt"), ("B", "email.txt")}
     for mentions in (api.fact(app, fact.id)["mentions"], exported["mentions"]):  # each says which document gave it

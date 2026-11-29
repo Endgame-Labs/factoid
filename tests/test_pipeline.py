@@ -897,8 +897,8 @@ def test_a_withdrawn_documents_chunks_leave_chunk_search_until_it_is_read_again(
     again = app.ingest(Raw(text, {"signed_at": "2025-03-01T00:00:00Z"}, uri="a.txt"), document_type=Contract,
                        again=True)
     assert [h["document_id"] for h in app.search_chunks(text, about=vega, top_k=1)] == [result.document.id]
-    Fact.get(again.facts[0].id).retract("a.txt was a draft")
-    assert [h["document_id"] for h in app.search_chunks(text, about=vega)] == [other]  # standing facts count
+    Fact.get(again.facts[0].id).retract("a.txt was a draft")  # its passage still names Vega
+    assert {h["document_id"] for h in app.search_chunks(text, about=vega)} == {result.document.id, other}
 
 
 def test_a_fact_no_document_states_no_longer_holds_what_it_changed(make_app, fake):

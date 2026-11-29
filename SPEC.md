@@ -775,9 +775,9 @@ work and needs evals before any claim about its quality.
   confirmation still writes no event. A withdrawn document stays stored for `again=True`, which reads it as new, so
   a claim only it stated gets a new fact with a new id. A superseded fact that its own document's new version drops
   keeps that document's quote, as before.
-- A withdrawn document's chunks leave the store and the index, so chunk search no longer finds them, and chunk
-  search about an entity counts only documents with a standing fact about it. Ingesting the document with
-  `again=True` brings them back.
+- A withdrawn document's chunks leave the store and the index, so chunk search no longer finds them. Ingesting the
+  document with `again=True` brings them back. Chunk search about an entity counts each document with a fact about
+  it, whatever the fact's status, and a document that gave the entity as `context` to a fact it confirmed.
 
 **Proposed: freshness weighting in search.**
 

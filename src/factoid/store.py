@@ -279,10 +279,10 @@ class Store:
         return self.one("select * from chunks where id = ?", (chunk_id,))
 
     def documents_mentioning(self, entity_id: str) -> list[str]:
-        """The documents with a standing fact linked to this entity."""
+        """The documents with a fact linked to this entity: the one that gave a `context` mention, or the fact's own."""
         return [r["document_id"] for r in self.query(
-            f"select distinct f.document_id from facts f join mentions m on m.fact_id = f.id where m.entity_id = ? "
-            f"and f.status in {STANDING}", (entity_id,))]
+            "select distinct coalesce(m.document_id, f.document_id) as document_id from facts f join mentions m "
+            "on m.fact_id = f.id where m.entity_id = ?", (entity_id,))]
 
     def delete_chunks(self, document_id: str) -> list[str]:
         """Remove a document's chunks, as when it is withdrawn, and return their ids. A new save brings them back."""
