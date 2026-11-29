@@ -120,12 +120,18 @@ def test_cell_facts_carry_what_their_document_is_about(make_app, fake):
         """One company's list of contracts."""
 
         def context_entities(self):
-            return [Mention("Lyra Holdings", kind="Company", keys={"company_id": "L-7"})]
+            return [Mention(self.metadata["owner"], kind="Company", keys={"company_id": self.metadata["owner_id"]})]
 
     app = make_app(documents=[TargetRegister], entities=[Agreement, Company], facts=[Fact])
-    result = app.ingest(Raw(REGISTER, uri="register.csv"), document_type=TargetRegister)
-    owner = Company.get(app.store.entity_by_key("company_id", "L-7"))
-    assert len(result.facts) == 2 and {f.id for f in owner.facts()} == {f.id for f in result.facts}
+    result = app.ingest(Raw(REGISTER, {"owner": "Lyra Holdings", "owner_id": "L-7"}, uri="register.csv"),
+                        document_type=TargetRegister)
+    for again in (False, True):  # the same rows under a new owner keep their facts, which gain the owner once
+        app.ingest(Raw(REGISTER, {"owner": "Mira Partners", "owner_id": "M-2"}, uri="register.csv"),
+                   document_type=TargetRegister, again=again)
+    owners = [app.store.entity_by_key("company_id", key) for key in ("L-7", "M-2")]
+    assert len(result.facts) == 2 and {f.id for f in Company.get(owners[1]).facts()} == {f.id for f in result.facts}
+    for fact in result.facts:
+        assert [m.entity_id for m in Fact.get(fact.id).mentions if m.role == "context"] == owners
 
 
 def test_records_and_a_header_that_matches_no_class(make_app, fake):

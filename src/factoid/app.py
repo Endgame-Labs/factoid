@@ -332,7 +332,7 @@ class Factoid:
             for fact in (f for group in checked for f in group):
                 run_step(fact, "link")
                 _add_context(fact, context)
-                if self._resolve(fact):
+                if self._resolve(fact, context):
                     run_step(fact, "save")
                     saved.append(fact)
         return saved
@@ -356,8 +356,9 @@ class Factoid:
                                method="context", confidence=1.0))
         return out
 
-    def _resolve(self, fact: Fact) -> bool:
-        """Run resolve and apply its answers. False when the fact is a duplicate, which confirms the stored one."""
+    def _resolve(self, fact: Fact, context: list[Mention]) -> bool:
+        """Run resolve and apply its answers. False when the fact is a duplicate, which confirms the stored one with
+        its quotes and `context`, the document's context mentions."""
         outcome = run_step(fact, "resolve")
         outcome = [] if outcome is SKIPPED else outcome
         old = set(self._revising.get(fact.document_id or "", {}).values())
@@ -377,7 +378,7 @@ class Factoid:
             outcome = [o for o in outcome if o[1].id not in old]
         duplicate = next((other for answer, other, _ in outcome if answer == "duplicate"), None)
         if duplicate is not None:
-            self._confirm(duplicate, fact)
+            self._confirm(duplicate, fact, context)
             self._duplicates[fact.document_id] += 1
             if type(fact).duplicate_applies_changes:
                 self._apply_changes_as(duplicate, fact, outcome)
@@ -418,7 +419,8 @@ class Factoid:
     def save_cell_facts(self, document: Document, facts: list[Fact]) -> list[Fact]:
         """Save facts from structured cells. They come from the data, not a model, so they skip the fact evals, and
         resolve unless the class sets `resolve_cells`. A cell whose row key and column already have a current fact
-        keeps that fact when the text is the same, and supersedes it by rule when the value changed."""
+        keeps that fact when the text is the same, with the document's context added, and supersedes it by rule when
+        the value changed."""
         if not facts:
             return []
         classes = list(getattr(document, "fact_classes", None) or self.fact_classes)
@@ -431,6 +433,7 @@ class Factoid:
                                               document_id=document.id))
                 continue
             kept.append(fact)
+        context = self._context_mentions(document)
         stored: dict[tuple[str, str], Fact] = {}
         for old in self.list_facts(document_id=document.id):
             cell = old.scores.get("cell")
@@ -442,20 +445,20 @@ class Factoid:
             old = stored.get((str(cell["key"]), str(cell["column"])))
             if old is not None and old.text == fact.text:
                 self._duplicates[fact.document_id] += 1
+                self._add_stored_context(old, context)
                 continue
             fresh.append(fact)
             if old is not None:
                 replaces[fact.id] = old
         self.map(lambda f: run_step(f, "assess"), fresh)
         resolving = bool(getattr(type(document), "resolve_cells", False))
-        context = self._context_mentions(document)
         saved = []
         for fact in fresh:
             run_step(fact, "link")
             _add_context(fact, context)
             if fact.id in replaces:
                 run_step(fact, "supersede", replaces[fact.id])
-            elif resolving and not self._resolve(fact):
+            elif resolving and not self._resolve(fact, context):
                 continue
             run_step(fact, "save")
             saved.append(fact)
@@ -595,14 +598,20 @@ class Factoid:
         if result.note:
             fact.scores["note"] = result.note
 
-    def _confirm(self, existing: Fact, new: Fact) -> None:
-        """A duplicate confirms a stored fact: its quotes are added, which restarts the clock, and so are its
-        document's `context` mentions that the stored fact does not link yet."""
+    def _confirm(self, existing: Fact, new: Fact, context: list[Mention]) -> None:
+        """A duplicate confirms a stored fact: its quotes are added, which restarts the clock, and so is the context
+        of its document."""
         self.store.add_quotes(existing.id, [vars(q) for q in new.quotes])
-        added = _add_context(existing, [m for m in new.mentions if m.role == "context"])
+        self._add_stored_context(existing, context)
+
+    def _add_stored_context(self, fact: Fact, context: list[Mention]) -> None:
+        """Give a stored fact each `context` mention whose entity it does not link yet. The index filters facts by
+        entity, so the fact is indexed again, with the vector the index has for it."""
+        added = _add_context(fact, context)
         if added:
-            self.store.add_mentions([{**vars(m), "fact_id": existing.id} for m in added])
-            self._index_fact(existing)  # the index filters facts by entity, so search finds it under the new one
+            self.store.add_mentions([{**vars(m), "fact_id": fact.id} for m in added])
+            fact.vector = getattr(fact, "vector", None) or self.index.vectors(self.ns("facts"), [fact.id]).get(fact.id)
+            self._index_fact(fact)
 
     # -- saving and loading ---------------------------------------------------------------------------------
 

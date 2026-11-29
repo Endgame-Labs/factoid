@@ -1306,9 +1306,10 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   `merge`, `split`, and `retype` commands, and fingerprint-driven `rebuild`.
 - **`situate`:** the setting `situate = True` runs the built-in step (`situate_chunk`); a method named `situate` on a
   class replaces it.
-- **A duplicate** adds its quotes to the stored fact, which restarts its clock, and writes no event. It also adds
-  its document's `context` mentions that the stored fact does not link yet, each with an `entity.linked` event, and
-  indexes the fact again, so search finds it under that entity (decision 117).
+- **A duplicate** adds its quotes to the stored fact, which restarts its clock, with no fact event. It also links the
+  stored fact to each of its document's `context` entities that the fact does not link yet, with an `entity.linked`
+  event each, and indexes the fact again with the vector it has, so search finds it under that entity (decision 117).
+  A cell that is the same on a keyed re-import gets its document's context the same way.
 - **A passed deadline** (Open in "Time on a fact") is scored as one half in validity until it is decided.
 - **Extraction never drops a chunk silently.** An answer that is cut off or malformed is retried as two half chunks.
   Before this, about 1% of chunks were lost, and with them clauses such as a governing-law section.
