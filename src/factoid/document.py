@@ -408,23 +408,22 @@ class ProseDocument(Document):
         """Candidate facts from one chunk. The extractor cites passages; code attaches the quotes.
 
         Keyword arguments are passed to the extract template, so an override can add context:
-        `return super().extract(chunk, thread=summary)`.
+        `return super().extract(chunk, thread=summary)`. A keyword the step also sets, such as `details`, wins.
         """
         dated = self.dated()
         shown, about = self.context(), [m.text for m in self.context_entities()]
-        prompt = render(
-            type(self).extract_prompt,
-            document={"type": self.type, "title": self.title, "text": self.text,
-                      "source_datetime": format_datetime(dated) if dated else None},
-            context=shown,
-            about=about,
-            details=as_data({"title": self.title, "context": shown, "about": about, "situation": chunk.situation}),
-            situation=chunk.situation,
-            guidance=self.extraction_guidance(),
-            passages=chunk.passages,
-            context_passages=chunk.context_passages,
-            **context,
-        )
+        values = {
+            "document": {"type": self.type, "title": self.title, "text": self.text,
+                         "source_datetime": format_datetime(dated) if dated else None},
+            "context": shown,
+            "about": about,
+            "details": as_data({"title": self.title, "context": shown, "about": about, "situation": chunk.situation}),
+            "situation": chunk.situation,
+            "guidance": self.extraction_guidance(),
+            "passages": chunk.passages,
+            "context_passages": chunk.context_passages,
+        }
+        prompt = render(type(self).extract_prompt, **(values | context))
         raw = current().client.generate(prompt, json_mode=True, max_tokens=type(self).extract_max_tokens,
                                         step="extract")
         try:

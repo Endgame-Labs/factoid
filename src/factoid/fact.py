@@ -352,16 +352,17 @@ class Fact(Registered, ModelCalls):
         # expiration date is extended to March 26, 2006" does not name the parties, and the title does.
         document, wording = None, type(self).repair_prompt
         guidance = [type(self).repair_guidance.strip()]
+        shown: dict[str, Any] = {"fact": self.text}  # the extractor wrote it from the source, so it is data too
         if self.document is not None:
             title, context = self.document.title, self.document.context()
             document = {"type": self.document.type, "title": title, "context": context,
-                        "details": as_data({"title": title, "context": context}),
                         "text_before": self.document.text_before(self)}
+            shown |= {"title": title, "context": context}
             wording = getattr(type(self.document), "repair_prompt", None) or wording
             guidance.insert(0, str(getattr(type(self.document), "repair_guidance", "")).strip())
         trim = any(name.endswith(".grounded") for name in result.failed)  # says more than its passages
         prompt = render(wording, fact=self, failed=result.failed, split=split, trim=trim,
-                        passages=[q.text for q in self.quotes], document=document,
+                        passages=[q.text for q in self.quotes], document=document, details=as_data(shown),
                         guidance="\n".join(g for g in guidance if g))
         raw = self.generate(prompt, json_mode=True, step="repair")
         try:

@@ -191,15 +191,15 @@ def test_cut_off_extraction_is_retried_in_halves(make_app, fake):
 
 def test_an_extract_override_passes_its_own_values_to_the_template(make_app, fake):
     class Threaded(Contract):
-        extract_prompt = "Thread: {{ thread }}"
+        extract_prompt = "Thread: {{ thread }} {{ details }}"
 
-        def extract(self, chunk, **context):
-            return super().extract(chunk, thread="the call so far")
+        def extract(self, chunk, **context):  # `details` is a name the step sets too
+            return super().extract(chunk, thread="the call so far", details="from the project")
 
     app = build(make_app, fake)
     app.ingest_text("Vega's liability is capped at $1M.", document_type=Threaded,
                     metadata={"signed_at": "2025-03-01T00:00:00Z"})
-    assert "Thread: the call so far\n" in fake.prompts
+    assert "Thread: the call so far from the project\n" in fake.prompts
 
 
 def test_rerank_sees_the_best_weighted_candidates(make_app, fake):
