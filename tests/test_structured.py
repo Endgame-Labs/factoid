@@ -217,13 +217,15 @@ def test_an_identity_named_through_its_name_template_is_mentioned(make_app, fake
     assert [(m.role, m.text) for m in fact.mentions] == [("subject", "D-1"), ("about", "Vega Corp")]
 
 
-def test_a_new_key_joins_the_entity_with_that_exact_name(make_app, fake):
+def test_a_new_key_joins_the_entity_with_that_exact_name_and_no_value_for_it(make_app, fake):
     app = build(make_app, fake)
     vega = Company.create("Vega Corp")
+    orion = Company.create("Orion Inc", keys={"company_name": "Orion Holdings"})  # another value: another company
     result = app.ingest(Raw(REGISTER, uri="register.csv"))
     linked = {m.entity_id for f in result.facts for m in f.mentions if m.role == "about"}
     assert vega.id in linked and Company.find("Vega Corp").id == vega.id
     assert app.store.entity_by_key("company_name", "Vega Corp") == vega.id
+    assert app.store.entity_by_key("company_name", "Orion Inc") not in (None, orion.id)
 
 
 def test_resolve_cells_lets_a_later_row_supersede_an_earlier_one(make_app, fake):

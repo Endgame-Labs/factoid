@@ -58,6 +58,17 @@ def test_two_things_with_one_name_and_different_keys_stay_apart(make_app, fake):
     assert {crm_id: {f.id for f in Company.get(i).facts()} for crm_id, i in ids.items()} == facts
 
 
+def test_a_keyed_context_joins_the_entity_its_name_found_in_text(make_app, fake):
+    app = build(make_app, fake)
+    app.document_classes.append(CallNote)
+    app.ingest_text("Vega's liability to Orion is capped at $1M.", document_type=Contract, uri="a.txt",
+                    metadata={"signed_at": "2026-10-01T00:00:00Z"})  # extraction finds Vega by its name
+    app.ingest_text("The rep agreed to send a pilot plan.", document_type=CallNote, uri="n.txt",
+                    metadata={"signed_at": "2026-11-01T00:00:00Z", "account": "Vega", "crm_id": "001A"})
+    vega = Company.find("Vega")
+    assert len(app.store.entities_named("Vega")) == 1 and app.store.entity_by_key("crm_id", "001A") == vega.id
+
+
 def test_a_context_with_no_keys_is_linked_by_its_name(make_app, fake):
     class KeylessNote(Contract):
         """A note that names its account and gives no key for it."""

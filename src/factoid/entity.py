@@ -24,7 +24,7 @@ from .templates import render
 if TYPE_CHECKING:
     from .fact import Fact
 
-__all__ = ["MODEL_LINK", "PLACEHOLDER_QUESTION", "Entity", "link_mention"]
+__all__ = ["MODEL_LINK", "PLACEHOLDER_QUESTION", "Entity", "join_by_name", "link_mention"]
 
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 URL = re.compile(r"https?://[^\s/]+[^\s]*")
@@ -218,6 +218,20 @@ def _key_from_text(text: str) -> tuple[str, str] | None:
     if (m := DOMAIN.fullmatch(text.strip())) is not None:
         return "domain", m.group(1).lower()
     return None
+
+
+def join_by_name(klass: type[Entity], name: str, keys: dict[str, str]) -> str | None:
+    """The one entity of `klass` with exactly this name and no value for these keys, which then gets them: a thing
+    found by name in text gains its key, and one with another value for the key is another thing. No model call."""
+    app = current()
+    norm = " ".join(name.lower().split())
+    same = [r["id"] for r in app.store.entities_named(name) if " ".join(r["name"].lower().split()) == norm
+            and issubclass(app.entity_class(r["class"]), klass) and not set(keys) & set(app.store.entity_keys(r["id"]))]
+    if len(same) != 1:
+        return None
+    for key, value in keys.items():
+        app.store.save_entity_key(key, value, same[0])
+    return same[0]
 
 
 def link_mention(mention: Mention, fact: Fact) -> None:
