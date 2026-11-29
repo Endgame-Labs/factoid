@@ -730,16 +730,20 @@ work and needs evals before any claim about its quality.
 
 - A person retracts a fact with `fact.retract(reason)`, or by keeping the other side of a contradiction. If the fact
   still stood (current or contradicted), each fact it superseded, ended, or corrected goes back to `current`, with the
-  end date it had, unless a fact that is not retracted still supersedes, ends, or corrects it. This is the rule
-  settling uses: a side goes back to `current` unless another open contradiction holds it.
-- Only a fact that still has the status the change gave it comes back. A fact a person retracted stays retracted. A
+  end date it had before it was first superseded or ended, unless a fact that is not retracted still supersedes, ends,
+  or corrects it. This is the rule settling uses: a side goes back to `current` unless another open contradiction holds
+  it.
+- Only a fact that is still superseded, ended, or corrected comes back. A fact a person retracted stays retracted. A
   `replaced` fact never comes back, because a document's new version says what the document states, not whether the
   fact is true.
-- A retracted fact that no longer stood restores nothing. The fact that retired it holds the value now.
+- A retracted fact that no longer stood restores nothing yet, because the fact that retired it holds the value now.
+  When that fact is retracted too, what both changed is undone, so the order of the retracts does not matter.
 - The retracted fact's open contradictions are settled, so each other side goes back to `current` unless another open
   contradiction holds it.
+- A contradiction the retracted fact settled as new evidence is open again when the restored fact comes back and the
+  other side still stands.
 - Not undone: facts that arrived while the restored fact was retired are not compared with it again, as with
-  `--keep both`, and a contradiction that the retracted fact settled as new evidence stays settled.
+  `--keep both`.
 
 **Proposed** (decision 152): **a fact stands while any document states it.**
 
@@ -1350,9 +1354,11 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   A cell that is the same on a keyed re-import gets its document's context the same way.
 - **A retract undoes what the fact did** (decision 151, Proposed). When `Fact.retract` or `--keep` retracts a fact
   that still stood, its open contradictions are settled with `how: retracted`, and each fact it superseded, ended, or
-  corrected that still has that status is restored, unless a fact that is not retracted still holds it there. The
-  restored fact gets a `fact.restored` event that names the retracted fact, and gets back the `valid_until` that
-  `fact.superseded` and `fact.ended` events now record as `previous_valid_until`.
+  corrected that is still retired is restored, unless a fact that is not retracted still holds it there. A retracted
+  fact among them has its own changes undone the same way. The restored fact gets a `fact.restored` event that names
+  the retracted fact, and gets back the `valid_until` that the first `fact.superseded` or `fact.ended` event since it
+  last stood records as `previous_valid_until`. A contradiction its retirement settled with `how: evidence` and `by`
+  the retracted fact is open again, with a `fact.contradicted` event on each side, if the other side still stands.
 - **Witnesses** (decision 152, Proposed). `mentions.document_id` names the document that gave a `context` mention;
   stores made before it get the column empty, and their `context` mentions stay with the fact like the claim's own.
   `store.withdraw` takes one document's quotes and context off a fact and hands the fact to the earliest remaining
@@ -1987,10 +1993,12 @@ All dates are 2026-11-13 unless noted.
      contradiction retracts the other side the same way, and a side retracted directly left the other side
      `contradicted` with no open pair. Now retracting a fact that still stood settles its open contradictions and
      restores each fact it changed, unless a fact that is not retracted still holds it there, which is the rule
-     settling already uses. A holder that was itself superseded or corrected still counts, because the fact that
-     replaced it holds the value too. `supersede` and `end` record the `valid_until` they overwrite, a first step
-     toward section 10's proposal that an event stores the state it replaced. Facts retired before this have no record
-     and come back with no end date. No new column and no model calls.
+     settling already uses. A holder that was itself superseded, ended, or corrected still counts, because the fact
+     that retired it holds the value too. A retracted fact's own changes are undone with the fact that retired it, so
+     the order of two retracts does not matter. A contradiction the retracted fact settled as new evidence is open
+     again, since the evidence is gone. `supersede` and `end` record the `valid_until` they overwrite, a first
+     step toward section 10's proposal that an event stores the state it replaced. Facts retired before this have no
+     record and come back with no end date. No new column and no model calls.
 152. Proposed (2026-11-29): a fact stands while any document states it ("Resolving"). A merged fact kept one
      `document_id`, and its life followed that document alone. When the owner's new version dropped the claim, the fact
      was `replaced` while another document still stated it. When a confirming document's new version dropped it, that

@@ -762,7 +762,7 @@ class Factoid:
         for row in self.store.facts_quoting(document_id):
             if not self._withdraw(row["id"], document_id, reason) and row["status"] in ("current", "contradicted"):
                 self.store.replace_fact(row["id"], None, reason)
-                self.undo_changes(row["id"])
+                self._undo_changes(row["id"])
                 replaced.append(row["id"])
         return replaced
 
@@ -1202,32 +1202,43 @@ class Factoid:
         if not self.store.settle(fact_id, other_id, dropped=dropped, **data):
             raise LookupError(f"no open contradiction between {fact_id} and {other_id}")
         if row is not None and row["status"] in ("current", "contradicted"):
-            self.undo_changes(dropped)
+            self._undo_changes(dropped)
 
-    def undo_changes(self, fact_id: str) -> None:
+    def _undo_changes(self, fact_id: str) -> None:
         """Undo what a fact changed while it stood, now that it is retracted or no document quotes it. Its open
-        contradictions are settled. Each fact it superseded, ended, or corrected that still has that status is
-        restored, with the end date it had, unless a fact that is not retracted and that a document quotes still
-        supersedes, ends, or corrects it. A `replaces` relation, from a document's new version, is left alone."""
+        contradictions are settled. Each fact it superseded, ended, or corrected is restored, with the end date it had
+        before, unless a fact that is not retracted and that a document quotes still supersedes, ends, or corrects it.
+        One a person retracted already has its own changes undone. A `replaces` relation, from a document's new
+        version, is left alone. Call it only on a fact that is retracted or that no document quotes."""
         status = self.store.fact_row(fact_id)["status"]
         self._settle_pairs(fact_id, how=status)
-        changed = {"supersedes": "superseded", "ends": "ended", "corrects": "corrected"}
+        changed = ("supersedes", "ends", "corrects")
         for r in self.store.relations(fact_id):
             older = self.load_fact(r["other_id"]) if r["fact_id"] == fact_id and r["relation"] in changed else None
-            if older is None or older.status != changed[r["relation"]]:
+            if older is not None and older.status == "retracted":
+                self._undo_changes(older.id)
+            if older is None or older.status not in ("superseded", "ended", "corrected"):
                 continue
-            holders = [h["fact_id"] for h in self.store.relations(older.id) if h["other_id"] == older.id
-                       and h["relation"] in changed and h["fact_id"] != fact_id]
+            holders = [h["fact_id"] for h in self.store.relations(older.id)
+                       if h["other_id"] == older.id and h["relation"] in changed]
             quoted = {q["fact_id"] for q in self.store.quotes_of(holders)}
             if any(h["status"] != "retracted" and h["id"] in quoted for h in self.store.fact_rows(holders)):
                 continue
+            events = self.store.events_for(older.id)
+            since = max((i for i, e in enumerate(events) if e["type"] == "fact.restored"), default=-1)
+            first = next((json.loads(e["data"]) for e in events[since + 1:]
+                          if e["type"] in ("fact.superseded", "fact.ended")), None)
             if run_step(older, "restore", f"{fact_id} was {status}") is SKIPPED:
                 continue
-            if r["relation"] != "corrects":  # a correction left the end date alone
-                events = (json.loads(e["data"]) for e in reversed(self.store.events_for(older.id))
-                          if e["type"] in ("fact.superseded", "fact.ended"))
-                previous = next((d for d in events if d.get("by") == fact_id), {}).get("previous_valid_until")
-                self.store.set_fields(older.id, valid_until=previous)
+            if first is not None:  # a correction alone left the end date as it was
+                self.store.set_fields(older.id, valid_until=first.get("previous_valid_until"))
+            for d in (json.loads(e["data"]) for e in events if e["type"] == "fact.settled"):
+                settled_by_it = d.get("how") == "evidence" and d.get("by") == fact_id
+                other = self.store.fact_row(d["other"]) if settled_by_it else None
+                if other is not None and other["status"] in ("current", "contradicted"):
+                    self.store.relate(older.id, other["id"], "contradicts")
+                    for side, with_ in ((older.id, other["id"]), (other["id"], older.id)):
+                        self.store.set_status(side, "contradicted", "contradicted", with_=with_)
 
     @activates
     def stats(self, examples: int = 0) -> dict[str, Any]:
