@@ -1311,6 +1311,9 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   stored fact to each of its document's `context` entities that the fact does not link yet, with an `entity.linked`
   event each, and indexes the fact again with the vector it has, so search finds it under that entity (decision 117).
   A cell that is the same on a keyed re-import gets its document's context the same way.
+- **A new key joins by name** (`join_by_name`) only the one entity of its class with that exact name and no value for
+  the key. Limit: the key stays on that entity when the document that gave it changes or is withdrawn, as a key from
+  an `Identity` column always has.
 - **A passed deadline** (Open in "Time on a fact") is scored as one half in validity until it is decided.
 - **Extraction never drops a chunk silently.** An answer that is cut off or malformed is retried as two half chunks.
   Before this, about 1% of chunks were lost, and with them clauses such as a governing-law section.

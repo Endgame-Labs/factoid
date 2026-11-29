@@ -228,6 +228,20 @@ def test_a_new_key_joins_the_entity_with_that_exact_name_and_no_value_for_it(mak
     assert app.store.entity_by_key("company_name", "Orion Inc") not in (None, orion.id)
 
 
+def test_a_new_key_joins_no_entity_when_two_have_that_name(make_app, fake):
+    class Domains(StructuredDocument):
+        """One company per row, by its web domain."""
+
+        row_entity = Company
+        columns = {"domain": Identity(Company, "domain", name="{name}"), "name": Ignore(),
+                   "tier": "{name} is tier {tier}."}
+
+    app = make_app(documents=[Domains], entities=[Company], facts=[Fact])
+    acmes = {Company.create("Acme", keys={"crm_id": crm_id}).id for crm_id in ("001A", "009Z")}
+    app.ingest(Raw("domain,name,tier\nacme.com,Acme,gold\n", uri="domains.csv"))
+    assert app.store.entity_by_key("domain", "acme.com") not in {None, *acmes}  # which one it is, no name says
+
+
 def test_resolve_cells_lets_a_later_row_supersede_an_earlier_one(make_app, fake):
     class Series(Entity):
         """A playoff series."""
