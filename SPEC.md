@@ -749,8 +749,8 @@ work and needs evals before any claim about its quality.
   or corrects it. This is the rule settling uses: a side goes back to `current` unless another open contradiction holds
   it.
 - Only a fact that is still superseded, ended, or corrected comes back. A fact a person retracted stays retracted. A
-  `replaced` fact never comes back, and neither does a fact from an older version of its document, because the
-  document's newest version no longer states it.
+  `replaced` fact never comes back, and neither does a fact from an older version of its document that no other
+  document quotes, because no document states it now.
 - A retracted fact that no longer stood restores nothing yet, because the fact that retired it holds the value now.
   When that fact is retracted too, what both changed is undone, so the order of the retracts does not matter.
 - The retracted fact's open contradictions are settled, so each other side goes back to `current` unless another open
@@ -1404,14 +1404,14 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
 - **A retract undoes what the fact did** (decision 151, Proposed). When `Fact.retract` or `--keep` retracts a fact
   that still stood, its open contradictions are settled with `how: retracted`, and each fact it superseded, ended, or
   corrected that is still retired is restored, unless a fact that is not retracted still holds it there, or its
-  `revision` is older than its document's. A retracted fact among them has its own changes undone the same way. The
-  restored fact gets a `fact.restored` event that names the retracted fact. It gets back the `valid_until` that the
-  first `fact.superseded` or `fact.ended` event since it was last restored records as `previous_valid_until`. When
-  the event has no such key, it keeps the end date the retracted fact gave it, so it can come back already past its
-  end. A pair it was in that a `fact.settled` event since then says was settled by one of the facts that held it is
-  open again, with a `fact.contradicted` event on each side, if the other side still stands.
-  The retract and its undo run in one `store.tx()`. A SQLite transaction inside another is part of it, and Postgres
-  nests one as a savepoint.
+  `revision` is older than its document's and no other document quotes it. A retracted fact among them has its own
+  changes undone the same way. The restored fact gets a `fact.restored` event that names the retracted fact. It gets
+  back the `valid_until` that the first `fact.superseded` or `fact.ended` event since it was last restored records as
+  `previous_valid_until`. When the event has no such key, it keeps the end date the retracted fact gave it, so it can
+  come back already past its end. A pair it was in that a `fact.settled` event since then says was settled by one of the
+  facts that held it is open again, with a `fact.contradicted` event on each side, if the other side still stands. The
+  retract and its undo run in one `store.tx()`. A SQLite transaction inside another is part of it, and Postgres nests
+  one as a savepoint.
 - **Witnesses** (decision 152, Proposed). `mentions.document_id` names the document that gave a `context` mention;
   stores made before it get the column empty, and the owner's next save replaces those `context` mentions with its
   own. `store.withdraw` takes one document's quotes and context off a fact, and when that is the owner, the context

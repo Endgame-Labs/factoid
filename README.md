@@ -643,9 +643,9 @@ list and settle contradictions too.
 A retract takes back what the fact did. When `fact.retract(reason)` or `--keep` retracts a fact that still stood, each
 fact it superseded, ended, or corrected comes back, with the end date it had. A fact stays retired while a fact that
 is not retracted still supersedes, ends, or corrects it. A fact from an older version of its document stays retired
-too. The retracted fact's other open contradictions are settled. When a fact comes back, a contradiction that the fact
-which retired it settled as new evidence is open again, and both sides are `contradicted`. Retracting two facts of a
-chain gives the same result in either order.
+too, unless another document still states it. The retracted fact's other open contradictions are settled. When a fact
+comes back, a contradiction that the fact which retired it settled as new evidence is open again, and both sides are
+`contradicted`. Retracting two facts of a chain gives the same result in either order.
 
 A fact stands while any document states it. Each document that confirms a fact adds its quotes and its `context`
 links, and they leave with that document. When a document's new version no longer states a fact, only its own quotes

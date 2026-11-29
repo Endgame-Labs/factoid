@@ -847,14 +847,21 @@ def test_retracting_the_newest_of_three_restores_only_the_one_before_it(make_app
     assert [Fact.get(f.id).status for f in (one, two, three)] == ["superseded", "current", "retracted"]
 
 
-def test_a_fact_an_older_version_of_its_document_stated_stays_retired(make_app, fake):
+@pytest.mark.parametrize("confirmed", [False, True])  # whether c.txt states the $1M cap too
+def test_a_fact_an_older_version_stated_comes_back_only_while_another_document_states_it(make_app, fake, confirmed):
     app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
     _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt")
+    if confirmed:
+        inner = fake.choice
+        _answer(fake, "duplicate", "$1M", "$1M")
+        _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-04-01T00:00:00Z", "c.txt")
+        fake.choice = inner
     raised = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
     _answer(fake, "unrelated", "-", "-")
     _cap(app, "Vega's liability to Orion is capped at $1.5M.", "2025-03-01T00:00:00Z", "a.txt")  # a.txt's new version
     Fact.get(raised.id).retract("b.txt was a draft")
-    assert sorted(f.text for f in Fact.all(status="current")) == ["Vega's liability to Orion is capped at $1.5M."]
+    assert sorted(f.text for f in Fact.all(status="current")) == [
+        "Vega's liability to Orion is capped at $1.5M.", *(["Vega's liability to Orion is capped at $1M."] * confirmed)]
 
 
 @pytest.mark.parametrize("how", ["retract", "keep"])

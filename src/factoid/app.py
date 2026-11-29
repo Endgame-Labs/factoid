@@ -1261,8 +1261,9 @@ class Factoid:
                 self._undo_changes(older.id, seen)
             if older is None or older.status not in ("superseded", "ended", "corrected"):
                 continue
-            if (self.store.fact_row(older.id)["revision"] or 0) < self.store.revision_count(older.document_id):
-                continue  # its document's newer version does not state it, as for a `replaced` fact
+            if (self.store.fact_row(older.id)["revision"] or 0) < self.store.revision_count(older.document_id) \
+                    and not self._quoted_elsewhere([older.id], older.document_id):
+                continue  # no document states it now, as for a `replaced` fact
             holders = [h["fact_id"] for h in self.store.relations(older.id)
                        if h["other_id"] == older.id and h["relation"] in changed]
             quoted = {q["fact_id"] for q in self.store.quotes_of(holders)}
