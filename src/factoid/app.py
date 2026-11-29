@@ -1223,7 +1223,7 @@ class Factoid:
         if row is not None and row["status"] in ("current", "contradicted"):
             self._undo_changes(dropped)
 
-    def _undo_changes(self, fact_id: str) -> None:
+    def _undo_changes(self, fact_id: str, seen: frozenset[str] = frozenset()) -> None:
         """Undo what a fact changed while it stood, now that it is retracted or no document quotes it. Its open
         contradictions are settled. Each fact it superseded, ended, or corrected is restored, with the end date it had
         before, unless a fact that is not retracted and that a document quotes still supersedes, ends, or corrects it.
@@ -1231,11 +1231,12 @@ class Factoid:
         version, is left alone. Call it only on a fact that is retracted or that no document quotes."""
         status = self.store.fact_row(fact_id)["status"]
         self._settle_pairs(fact_id, how=status)
+        seen |= {fact_id}
         changed = ("supersedes", "ends", "corrects")
         for r in self.store.relations(fact_id):
             older = self.load_fact(r["other_id"]) if r["fact_id"] == fact_id and r["relation"] in changed else None
-            if older is not None and older.status == "retracted":
-                self._undo_changes(older.id)
+            if older is not None and older.status == "retracted" and older.id not in seen:
+                self._undo_changes(older.id, seen)
             if older is None or older.status not in ("superseded", "ended", "corrected"):
                 continue
             holders = [h["fact_id"] for h in self.store.relations(older.id)
@@ -1247,8 +1248,7 @@ class Factoid:
             since = max((i for i, e in enumerate(events) if e["type"] == "fact.restored"), default=-1)
             first = next((json.loads(e["data"]) for e in events[since + 1:]
                           if e["type"] in ("fact.superseded", "fact.ended")), None)
-            if run_step(older, "restore", f"{fact_id} was {status}") is SKIPPED:
-                continue
+            older.restore(f"{fact_id} was {status}")  # not run_step: restore hooks take no reason
             if first is not None:  # a correction alone left the end date as it was
                 self.store.set_fields(older.id, valid_until=first.get("previous_valid_until"))
             for d in (json.loads(e["data"]) for e in events if e["type"] == "fact.settled"):

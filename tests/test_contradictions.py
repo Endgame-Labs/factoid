@@ -94,16 +94,28 @@ def test_evidence_against_one_side_lets_the_other_stand(make_app, fake):
     assert event["how"] == "evidence" and event["by"] == five.id and event["status"] == "current"
 
 
-def test_retracting_the_evidence_reopens_the_contradiction_it_settled(make_app, fake):
+@pytest.mark.parametrize("since", ["nothing", "kept both", "retracted", "superseded"])
+def test_retracting_the_evidence_reopens_the_contradiction_it_settled(make_app, fake, since):
     app, one, three = _contradicting(make_app, fake)
+    if since == "kept both":  # a person settled the pair before the evidence came
+        app.settle_contradiction(one.id, three.id, keep="both")
     _answer(fake, "supersedes", "$5M", "$3M")
     five = app.ingest_text("Vega's liability to Orion is capped at $5M under the supply agreement.",
                            document_type=app.document_classes[0], uri="d.txt",
                            metadata={"signed_at": "2025-06-01T00:00:00Z"}).facts[0]
     assert app.contradictions() == []
+    if since == "retracted":  # what happened to the other side since: then the pair stays settled too
+        Fact.get(one.id).retract("a.txt was wrong")
+    if since == "superseded":
+        _answer(fake, "supersedes", "$7M", "$1M")
+        app.ingest_text("Vega's liability to Orion is capped at $7M under the supply agreement.",
+                        document_type=app.document_classes[0], uri="e.txt",
+                        metadata={"signed_at": "2025-07-01T00:00:00Z"})
     Fact.get(five.id).retract("d.txt was a draft")
-    assert [Fact.get(f.id).status for f in (one, three)] == ["contradicted", "contradicted"]
-    assert len(app.contradictions()) == 1
+    assert [Fact.get(f.id).status for f in (one, three)] == {
+        "nothing": ["contradicted", "contradicted"], "kept both": ["current", "current"],
+        "retracted": ["retracted", "current"], "superseded": ["superseded", "current"]}[since]
+    assert len(app.contradictions()) == (since == "nothing")
 
 
 def test_search_carries_open_contradictions(make_app, fake):
@@ -123,7 +135,8 @@ def test_a_retracted_side_closes_the_pair_everywhere(make_app, fake):
     assert Fact.get(three.id).status == "current"
 
 
-def test_keeping_one_side_restores_what_the_other_superseded(make_app, fake):
+@pytest.mark.parametrize("raised_stood", [True, False])
+def test_keeping_one_side_restores_what_the_other_superseded(make_app, fake, raised_stood):
     app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
     old = app.ingest_text(CAP, document_type=app.document_classes[0], uri="a.txt",
                           metadata={"signed_at": "2025-03-01T00:00:00Z"}).facts[0]
@@ -133,8 +146,13 @@ def test_keeping_one_side_restores_what_the_other_superseded(make_app, fake):
     email = app.ingest_text("Vega and Orion never signed the amendment that raised the supply agreement's cap.",
                             document_type=app.document_classes[0], uri="c.txt",
                             metadata={"signed_at": "2025-07-01T00:00:00Z"}).facts[0]
+    if not raised_stood:  # a newer cap supersedes it without settling, as replacing part of a document does
+        newer = app.ingest_text(CAP.replace("$1M", "$4M"), document_type=app.document_classes[0], uri="d.txt",
+                                metadata={"signed_at": "2025-08-01T00:00:00Z"}).facts[0]
+        Fact.get(newer.id).supersede(Fact.get(raised.id))
     app.settle_contradiction(raised.id, email.id, keep=email.id, reason="the amendment is unsigned")
-    assert [Fact.get(f.id).status for f in (old, raised, email)] == ["current", "retracted", "current"]
+    assert [Fact.get(f.id).status for f in (old, raised, email)] == \
+        ["current" if raised_stood else "superseded", "retracted", "current"]
 
 
 def test_a_fact_in_two_pairs_stays_contradicted_until_both_settle(make_app, fake):
