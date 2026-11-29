@@ -671,7 +671,8 @@ class Factoid:
             fact.quotes, fact.mentions = stored.quotes, stored.mentions
         self._index_fact(fact)
         for old_id in getattr(fact, "replaces", []):
-            self.store.replace_fact(old_id, fact.id, "changed in a new version of its document")
+            self.store.replace_fact(old_id, fact.id, "changed in a new version of its document",
+                                    _fmt(fact.source_datetime or now()))
         fact.replaces = []
 
     #: How alike (cosine) a re-extracted fact and an old one must be for the new one to take the old id.
@@ -748,18 +749,18 @@ class Factoid:
         """After the new version's facts are saved. An old fact that nothing restated or replaced is replaced, unless
         another document states it: then only this document's quotes and context leave it. A fact the earlier version
         confirmed loses that version's quotes and context, and gets this version's if it confirmed the fact again."""
-        reason = "not in the new version of its document"
+        reason, at = "not in the new version of its document", _fmt(document.dated() or now())
         old = list(self._revising.pop(document.id, {}).values())
         shared = self._quoted_elsewhere(old, document.id)
         for fact_id in old:  # another document may drop it at the same time, so what the withdrawal leaves decides
             if fact_id not in shared or not self._withdraw(fact_id, document.id, reason):
-                self.store.replace_fact(fact_id, None, reason)
+                self.store.replace_fact(fact_id, None, reason, at)
         for fact_id, confirmations in self._witnessed.pop(document.id, {}).items():
             if self._confirms_as_before(fact_id, document.id, confirmations):
                 continue
             left = self._withdraw(fact_id, document.id, "replaced by a new version of the document")
             if not left and not confirmations:
-                self.store.replace_fact(fact_id, None, reason)
+                self.store.replace_fact(fact_id, None, reason, at)
             fact = self.load_fact(fact_id)
             for new, context in confirmations:
                 self._confirm(fact, new, context)
@@ -795,7 +796,7 @@ class Factoid:
                 continue
             status = self.store.fact_row(row["id"])["status"]  # an earlier fact's undo may have restored it
             if status not in ("retracted", "replaced"):  # no document states it now
-                self.store.replace_fact(row["id"], None, reason)
+                self.store.replace_fact(row["id"], None, reason, _fmt(now()))
                 replaced.append(row["id"])
             if status in ("current", "contradicted", "replaced"):  # what it did while it stood
                 self._undo_changes(row["id"])

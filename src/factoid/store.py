@@ -297,12 +297,14 @@ class Store:
                           (document_id,))
         return {row["text"]: row["id"] for row in rows}
 
-    def replace_fact(self, fact_id: str, by: str | None, reason: str) -> None:
+    def replace_fact(self, fact_id: str, by: str | None, reason: str, replaced_at: str) -> None:
         """No document states the fact any more: a newer version of its document changed it (`by` the fact that says
-        it now) or dropped it, or its documents were withdrawn. Apart from `retracted`, which a person sets."""
+        it now) or dropped it, or its documents were withdrawn. Apart from `retracted`, which a person sets.
+        `replaced_at` is when, as the source tells it: the new version's date, or the withdrawal's time."""
         with self.tx() as db:
             db.execute("update facts set status = 'replaced', updated_at = ? where id = ?", (_now(), fact_id))
-            self.event(db, "fact.replaced", fact_id, reason=reason, **({"by": by} if by else {}))
+            self.event(db, "fact.replaced", fact_id, reason=reason, replaced_at=replaced_at,
+                       **({"by": by} if by else {}))
             if by:
                 self._replace(db, "relations", ("fact_id", "other_id", "relation", "at"),
                               ("fact_id", "other_id", "relation"), [(by, fact_id, "replaces", _now())])

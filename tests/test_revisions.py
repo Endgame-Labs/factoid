@@ -11,13 +11,13 @@ CAP = "Vega's liability to Orion is capped at $1M under the supply agreement."
 ASSIGN = "Orion may not assign the supply agreement to anyone without Vega's written consent."
 
 
-def _ingest(app, text):
-    return app.ingest_text(text, document_type=Contract, metadata=META, uri="supply.txt")
+def _ingest(app, text, signed=META["signed_at"]):
+    return app.ingest_text(text, document_type=Contract, metadata={"signed_at": signed}, uri="supply.txt")
 
 
 def test_a_failed_resave_keeps_the_old_facts(make_app, fake):
     app = build(make_app, fake)
-    first = _ingest(app, CAP + "\n\n" + ASSIGN)
+    first = _ingest(app, CAP + "\n\n" + ASSIGN, "2026-11-01T00:00:00Z")
     good = fake.generator
 
     def broken(prompt):
@@ -25,11 +25,15 @@ def test_a_failed_resave_keeps_the_old_facts(make_app, fake):
 
     fake.generator = broken
     with pytest.raises(RuntimeError):
-        _ingest(app, CAP + "\n\n" + ASSIGN + "\n\nVega will deliver monthly to Orion.")
+        _ingest(app, CAP + "\n\n" + ASSIGN + "\n\nVega will deliver monthly to Orion.", "2026-11-10T00:00:00Z")
     assert {Fact.get(f.id).status for f in first.facts} == {"current"}
     fake.generator = good
-    again = _ingest(app, CAP + "\n\n" + ASSIGN + "\n\nVega will deliver monthly to Orion.")
+    again = _ingest(app, CAP + "\n\n" + ASSIGN + "\n\nVega will deliver monthly to Orion.", "2026-11-10T00:00:00Z")
     assert {f.id for f in first.facts} <= {f.id for f in again.facts}
+    _ingest(app, CAP, "2026-11-20T00:00:00Z")  # the third version drops the assignment clause
+    assign = next(f for f in first.facts if f.text == ASSIGN)
+    replaced = [json.loads(e["data"]) for e in app.store.events_for(assign.id) if e["type"] == "fact.replaced"]
+    assert [e["replaced_at"][:10] for e in replaced] == ["2026-11-20"]  # the version's own date, not the clock's
 
 
 def test_a_dropped_fact_is_replaced_and_keeps_its_old_text(make_app, fake):
@@ -78,12 +82,14 @@ def test_the_judge_says_what_changed_and_what_is_restated(make_app, fake):
     fake.choice = choice
     raised = CAP.replace("$1M", "$3M")
     reworded = "Orion may not assign the supply agreement to anyone without Vega's written approval."
-    second = _ingest(app, raised + "\n\n" + reworded)
+    second = _ingest(app, raised + "\n\n" + reworded, "2025-06-01T00:00:00Z")
     by_text = {f.text: f for f in second.facts}
     assert Fact.get(old_cap.id).status == "replaced"
     assert by_text[raised].id != old_cap.id
     assert {"fact_id": by_text[raised].id, "relation": "replaces"}.items() <= dict(
         next(r for r in app.store.relations(old_cap.id) if r["relation"] == "replaces")).items()
+    replaced = next(json.loads(e["data"]) for e in app.store.events_for(old_cap.id) if e["type"] == "fact.replaced")
+    assert replaced["by"] == by_text[raised].id and replaced["replaced_at"][:10] == "2025-06-01"
     assert by_text[reworded].id == old_assign.id and Fact.get(old_assign.id).text == reworded
     assert app.store.events_for(old_assign.id)[-1]["type"] == "fact.restated"
 

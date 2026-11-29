@@ -771,6 +771,9 @@ work and needs evals before any claim about its quality.
   restored by decision 151's rule, and so is what a `replaced` fact did once its last quote leaves. A fact that no
   document quotes no longer holds another fact retired, and when what retired it is retracted, what it did is undone
   too, as for a retracted fact. A retract still judges the claim, for every document.
+- A `fact.replaced` event records `replaced_at`: the `source_datetime` of the new version that replaced the fact, or
+  the time of the withdrawal. A version with no date gives the time Factoid read it. An app reads when a fact was
+  replaced from the event, not from the store's revisions.
 - Not changed: keyed structured tables update their rows in place, so a confirmation from one still adds to its old
   quotes. A new version that drops a claim's last witness replaces it as before, and restores nothing. A
   confirmation still writes no event. A withdrawn document stays stored for `again=True`, which reads it as new, so

@@ -254,15 +254,16 @@ def test_status_fields_relations_and_replacement(store):
         store.set_fields("f1", **{"x = 1; drop table facts; --": 1})
     store.relate("f1", "f0", "supersedes")
     store.relate("f1", "f0", "supersedes")  # once only
-    store.replace_fact("f2", "f1", "changed")
-    store.replace_fact("f2", "f1", "changed")  # the relation is replaced, not added
-    store.replace_fact("f0", None, "dropped")
+    store.replace_fact("f2", "f1", "changed", "2026-02-01T00:00:00.000000Z")
+    store.replace_fact("f2", "f1", "changed", "2026-02-01T00:00:00.000000Z")  # the relation is replaced, not added
+    store.replace_fact("f0", None, "dropped", "2026-02-01T00:00:00.000000Z")
     assert store.fact_row("f0")["status"] == "replaced" and store.fact_row("f2")["status"] == "replaced"
     assert store.fact_row("f1")["valid_until"] == "2026-01-01T00:00:00.000000Z"
     assert sorted((r["fact_id"], r["relation"], r["other_id"]) for r in store.relations("f1")) == \
         [("f1", "replaces", "f2"), ("f1", "supersedes", "f0")]
     assert _types(store, "f0") == ["fact.added", "fact.superseded", "fact.replaced"]
-    assert json.loads(store.events_for("f2")[-1]["data"]) == {"reason": "changed", "by": "f1"}
+    assert json.loads(store.events_for("f2")[-1]["data"]) == {"reason": "changed", "by": "f1",
+                                                              "replaced_at": "2026-02-01T00:00:00.000000Z"}
     assert _types(store, "f1")[-1] == "fact.updated"
 
 

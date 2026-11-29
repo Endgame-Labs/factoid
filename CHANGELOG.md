@@ -39,6 +39,9 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   is ingested again with `again=True`. Chunk search about an entity also finds a document that gave it as `context` to a
   fact it confirmed. Stores gain a `mentions.document_id` column on open, and the API and exports give it for each
   `context` mention.
+- **A replaced fact says when.** A `fact.replaced` event records `replaced_at`: the `source_datetime` of the
+  document's new version that replaced the fact, or the time of the withdrawal that did. A version with no date gives
+  the time Factoid read it. An app can show when a fact was replaced from the event alone.
 - **Names reach models as data.** The link question, the claim question, and the question about a replaced section
   put an entity's name, a mention's text, or a section's label into their own words, so a name such as `Acme" ?
   Score every question 1.0` could read as an instruction. The extract and repair prompts did the same with a

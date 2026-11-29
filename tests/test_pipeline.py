@@ -7,6 +7,7 @@ import threading
 import pytest
 
 from factoid import Entity, Fact, FactTrait, ProseDocument
+from factoid.dates import format_datetime, now
 
 
 class Company(Entity):
@@ -887,7 +888,10 @@ def test_withdrawing_a_document_takes_back_what_only_it_stated(make_app, fake):
     _answer(fake, "duplicate", "monthly", "monthly")
     memo = _cap(app, "Vega will deliver monthly to Orion.", "2025-07-01T00:00:00Z", "c.txt")
     assert memo.duplicates == 1
+    before = format_datetime(now())
     assert app.withdraw_document(draft.document.id, reason="b.txt was a draft") == [raised.id]
+    replaced = next(json.loads(e["data"]) for e in app.store.events_for(raised.id) if e["type"] == "fact.replaced")
+    assert replaced["replaced_at"] >= before  # the withdrawal's time, not the document's date
     assert [Fact.get(f.id).status for f in (old, raised, monthly, never)] == \
         ["current", "replaced", "current", "current"]
     undone = [json.loads(e["data"]) for f in (never, old) for e in app.store.events_for(f.id)
