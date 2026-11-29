@@ -1236,15 +1236,18 @@ class Factoid:
         """Undo what a fact changed while it stood, now that it is retracted or no document quotes it. Its open
         contradictions are settled. Each fact it superseded, ended, or corrected is restored, with the end date it had
         before, unless a fact that is not retracted and that a document quotes still supersedes, ends, or corrects it.
-        One a person retracted already has its own changes undone. A `replaces` relation, from a document's new
-        version, is left alone. Call it only on a fact that is retracted or that no document quotes."""
+        One that is retracted, or replaced with no quote left, has its own changes undone too. A `replaces` relation,
+        from a document's new version, is left alone. Call it only on a fact that is retracted or that no document
+        quotes."""
         status = self.store.fact_row(fact_id)["status"]
         self._settle_pairs(fact_id, how=status)
         seen |= {fact_id}
         changed = ("supersedes", "ends", "corrects")
         for r in self.store.relations(fact_id):
             older = self.load_fact(r["other_id"]) if r["fact_id"] == fact_id and r["relation"] in changed else None
-            if older is not None and older.status == "retracted" and older.id not in seen:
+            gone = older is not None and (older.status == "retracted" or
+                                          (older.status == "replaced" and not older.quotes))
+            if gone and older.id not in seen:
                 self._undo_changes(older.id, seen)
             if older is None or older.status not in ("superseded", "ended", "corrected"):
                 continue

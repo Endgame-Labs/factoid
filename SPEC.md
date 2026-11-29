@@ -769,7 +769,8 @@ work and needs evals before any claim about its quality.
   fact that no other document quotes becomes `replaced`, unless a person retracted it, so a superseded one does not
   come back when what superseded it is retracted. What a fact that still stood superseded, ended, or corrected is
   restored by decision 151's rule, and so is what a `replaced` fact did once its last quote leaves. A fact that no
-  document quotes no longer holds another fact retired. A retract still judges the claim, for every document.
+  document quotes no longer holds another fact retired, and when what retired it is retracted, what it did is undone
+  too, as for a retracted fact. A retract still judges the claim, for every document.
 - Not changed: keyed structured tables update their rows in place, so a confirmation from one still adds to its old
   quotes. A new version that drops a claim's last witness replaces it as before, and restores nothing. A
   confirmation still writes no event. A withdrawn document stays stored for `again=True`, which reads it as new, so

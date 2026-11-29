@@ -28,10 +28,11 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   instead of being dropped, at one resolve request per repeat. `distinct` is not asked when it has nothing to list,
   which is most of the time. A fact that links no entity is compared with the stored facts most like it. New
   `app.withdraw_document(document_id, reason="")` takes a document back, replaces each fact only it stated, a superseded
-  one too, and undoes what such a fact did while it stood. Reading it again makes new facts, with new ids. It raises
-  `LookupError` for a document that is not stored. Its chunks leave chunk search until it is ingested again with
-  `again=True`. Chunk search about an entity also finds a document that gave it as `context` to a fact it confirmed.
-  Stores gain a `mentions.document_id` column on open, and the API and exports give it for each `context` mention.
+  one too, and undoes what such a fact did, at once or when what retired it is retracted. Reading it again makes new
+  facts, with new ids. It raises `LookupError` for a document that is not stored. Its chunks leave chunk search until it
+  is ingested again with `again=True`. Chunk search about an entity also finds a document that gave it as `context` to a
+  fact it confirmed. Stores gain a `mentions.document_id` column on open, and the API and exports give it for each
+  `context` mention.
 
 ## 0.1.31 (2026-11-27)
 

@@ -913,6 +913,17 @@ def test_a_fact_no_document_states_no_longer_holds_what_it_changed(make_app, fak
     assert Fact.get(old.id).status == "current"
 
 
+def test_an_undo_passes_through_a_fact_no_document_states(make_app, fake):
+    app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    two = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    _answer(fake, "supersedes", "$3M", "$2M")
+    three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-09-01T00:00:00Z", "c.txt").facts[0]
+    app.withdraw_document(two.document_id)
+    Fact.get(three.id).retract("c.txt was a draft")
+    assert [Fact.get(f.id).status for f in (old, two, three)] == ["current", "replaced", "retracted"]
+
+
 def test_a_later_restatement_does_not_supersede(make_app, fake):
     # A counsel email restating a contract clause: duplicate 0.78, just under the bar, and no weight on a change.
     app = build(make_app, fake)
