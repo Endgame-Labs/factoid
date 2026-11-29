@@ -414,6 +414,12 @@ class Store:
             self.event(db, "fact.updated", fact_id, withdrawn=document_id, reason=reason, **moved)
         return left
 
+    def drop_context(self, fact_id: str, entity_ids: list[str]) -> None:
+        """Take these entities' `context` mentions off a stored fact."""
+        with self.tx() as db:
+            db.executemany("delete from mentions where fact_id = ? and role = 'context' and entity_id = ?",
+                           [(fact_id, entity_id) for entity_id in entity_ids])
+
     def set_status(self, fact_id: str, status: str, event: str, **data: Any) -> None:
         with self.tx() as db:
             db.execute("update facts set status = ?, updated_at = ? where id = ?", (status, _now(), fact_id))

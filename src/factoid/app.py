@@ -423,8 +423,8 @@ class Factoid:
     def save_cell_facts(self, document: Document, facts: list[Fact]) -> list[Fact]:
         """Save facts from structured cells. They come from the data, not a model, so they skip the fact evals, and
         resolve unless the class sets `resolve_cells`. A cell whose row key and column already have a current fact
-        keeps that fact when the text is the same, with the document's context added, and supersedes it by rule when
-        the value changed."""
+        keeps that fact when the text is the same, with the context of the document as it is now, and supersedes it by
+        rule when the value changed."""
         if not facts:
             return []
         classes = list(getattr(document, "fact_classes", None) or self.fact_classes)
@@ -449,7 +449,7 @@ class Factoid:
             old = stored.get((str(cell["key"]), str(cell["column"])))
             if old is not None and old.text == fact.text:
                 self._duplicates[fact.document_id] += 1
-                self._add_stored_context(old, context)
+                self._add_stored_context(old, context, replace=True)
                 continue
             fresh.append(fact)
             if old is not None:
@@ -613,11 +613,16 @@ class Factoid:
         self.store.add_quotes(existing.id, [vars(q) for q in new.quotes])
         self._add_stored_context(existing, context)
 
-    def _add_stored_context(self, fact: Fact, context: list[Mention]) -> None:
-        """Give a stored fact each `context` mention whose entity it does not link yet. The index filters facts by
-        entity, so the fact is indexed again, with the vector the index has for it."""
+    def _add_stored_context(self, fact: Fact, context: list[Mention], replace: bool = False) -> None:
+        """Give a stored fact each `context` mention whose entity it does not link yet, and with `replace` take off
+        the context it had that `context` leaves out, as a restated fact loses it. The index filters facts by entity,
+        so the fact is indexed again, with the vector the index has for it."""
+        kept = {m.entity_id for m in context}
+        gone = {m.entity_id for m in fact.mentions if replace and m.role == "context" and m.entity_id not in kept}
+        fact.mentions = [m for m in fact.mentions if not (m.role == "context" and m.entity_id in gone)]
         added = _add_context(fact, context)
-        if added:
+        if added or gone:
+            self.store.drop_context(fact.id, sorted(gone))
             self.store.add_mentions([{**vars(m), "fact_id": fact.id} for m in added])
             fact.vector = getattr(fact, "vector", None) or self.index.vectors(self.ns("facts"), [fact.id]).get(fact.id)
             self._index_fact(fact)
