@@ -1157,6 +1157,13 @@ class Factoid:
                 continue
             if first is not None:  # a correction alone left the end date as it was
                 self.store.set_fields(older.id, valid_until=first.get("previous_valid_until"))
+            for d in (json.loads(e["data"]) for e in events if e["type"] == "fact.settled"):
+                settled_by_it = d.get("how") == "evidence" and d.get("by") == fact_id
+                other = self.store.fact_row(d["other"]) if settled_by_it else None
+                if other is not None and other["status"] in ("current", "contradicted"):
+                    self.store.relate(older.id, other["id"], "contradicts")
+                    for side, with_ in ((older.id, other["id"]), (other["id"], older.id)):
+                        self.store.set_status(side, "contradicted", "contradicted", with_=with_)
 
     @activates
     def stats(self, examples: int = 0) -> dict[str, Any]:

@@ -740,8 +740,10 @@ work and needs evals before any claim about its quality.
   When that fact is retracted too, what both changed is undone, so the order of the retracts does not matter.
 - The retracted fact's open contradictions are settled, so each other side goes back to `current` unless another open
   contradiction holds it.
+- A contradiction the retracted fact settled as new evidence is open again when the restored fact comes back and the
+  other side still stands.
 - Not undone: facts that arrived while the restored fact was retired are not compared with it again, as with
-  `--keep both`, and a contradiction that the retracted fact settled as new evidence stays settled.
+  `--keep both`.
 
 **Proposed: freshness weighting in search.**
 
@@ -1329,7 +1331,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   corrected that is still retired is restored, unless a fact that is not retracted still holds it there. A retracted
   fact among them has its own changes undone the same way. The restored fact gets a `fact.restored` event that names
   the retracted fact, and gets back the `valid_until` that the first `fact.superseded` or `fact.ended` event since it
-  last stood records as `previous_valid_until`.
+  last stood records as `previous_valid_until`. A contradiction its retirement settled with `how: evidence` and `by`
+  the retracted fact is open again, with a `fact.contradicted` event on each side, if the other side still stands.
 - **A passed deadline** (Open in "Time on a fact") is scored as one half in validity until it is decided.
 - **Extraction never drops a chunk silently.** An answer that is cut off or malformed is retried as two half chunks.
   Before this, about 1% of chunks were lost, and with them clauses such as a governing-law section.
@@ -1961,7 +1964,8 @@ All dates are 2026-11-13 unless noted.
      restores each fact it changed, unless a fact that is not retracted still holds it there, which is the rule
      settling already uses. A holder that was itself superseded, ended, or corrected still counts, because the fact
      that retired it holds the value too. A retracted fact's own changes are undone with the fact that retired it, so
-     the order of two retracts does not matter. `supersede` and `end` record the `valid_until` they overwrite, a first
+     the order of two retracts does not matter. A contradiction the retracted fact settled as new evidence is open
+     again, since the evidence is gone. `supersede` and `end` record the `valid_until` they overwrite, a first
      step toward section 10's proposal that an event stores the state it replaced. Facts retired before this have no
      record and come back with no end date. No new column and no model calls.
 

@@ -8,8 +8,9 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   older fact retired, so nothing current was left. Now `fact.retract(reason)`, and keeping the other side of a
   contradiction, restore each fact the retracted one changed, with the end date it had, unless a fact that is not
   retracted still does. The retracted fact's open contradictions are settled, so the other side no longer stays
-  `contradicted` with no open pair. `fact.superseded` and `fact.ended` events gain `previous_valid_until`, and a
-  restore writes `fact.restored` and `fact.updated` events, which exports pick up.
+  `contradicted` with no open pair. A contradiction the retracted fact settled as new evidence is open again.
+  `fact.superseded` and `fact.ended` events gain `previous_valid_until`, and a restore writes `fact.restored` and
+  `fact.updated` events, which exports pick up.
 - **`Fact.restore(reason)` runs as a step.** Its hooks get the reason first, as `after_restore(self, reason,
   result=None)`. A hook written as `after_restore(self, result=None)` raises `TypeError`, after the retract is stored.
 

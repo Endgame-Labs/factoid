@@ -94,6 +94,18 @@ def test_evidence_against_one_side_lets_the_other_stand(make_app, fake):
     assert event["how"] == "evidence" and event["by"] == five.id and event["status"] == "current"
 
 
+def test_retracting_the_evidence_reopens_the_contradiction_it_settled(make_app, fake):
+    app, one, three = _contradicting(make_app, fake)
+    _answer(fake, "supersedes", "$5M", "$3M")
+    five = app.ingest_text("Vega's liability to Orion is capped at $5M under the supply agreement.",
+                           document_type=app.document_classes[0], uri="d.txt",
+                           metadata={"signed_at": "2025-06-01T00:00:00Z"}).facts[0]
+    assert app.contradictions() == []
+    Fact.get(five.id).retract("d.txt was a draft")
+    assert [Fact.get(f.id).status for f in (one, three)] == ["contradicted", "contradicted"]
+    assert len(app.contradictions()) == 1
+
+
 def test_search_carries_open_contradictions(make_app, fake):
     app, one, three = _contradicting(make_app, fake)
     hits = {h.fact.id: h for h in app.search_facts("liability cap")}
