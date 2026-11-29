@@ -118,6 +118,51 @@ def test_retracting_the_evidence_reopens_the_contradiction_it_settled(make_app, 
     assert len(app.contradictions()) == (since == "nothing")
 
 
+@pytest.mark.parametrize("evidence_last", [True, False])
+def test_retracting_both_facts_that_retired_a_side_reopens_its_pair(make_app, fake, evidence_last):
+    app, one, three = _contradicting(make_app, fake)
+    _answer(fake, "supersedes", "$5M", "$3M")  # its ingest settles the pair as new evidence
+    evidence = app.ingest_text(OTHER.replace("$3M", "$5M"), document_type=app.document_classes[0], uri="d.txt",
+                               metadata={"signed_at": "2025-06-01T00:00:00Z"}).facts[0]
+    another = app.ingest_text(OTHER.replace("$3M", "$6M"), document_type=app.document_classes[0], uri="e.txt",
+                              metadata={"signed_at": "2025-06-01T00:00:00Z"}).facts[0]
+    Fact.get(another.id).supersede(Fact.get(three.id))  # read at once with d.txt, while $3M stood
+    for fact in (another, evidence) if evidence_last else (evidence, another):
+        Fact.get(fact.id).retract("a draft")
+    assert [Fact.get(f.id).status for f in (one, three)] == ["contradicted", "contradicted"]
+    assert len(app.contradictions()) == 1
+
+
+def test_a_pair_a_person_settled_after_it_reopened_stays_settled(make_app, fake):
+    app, one, three = _contradicting(make_app, fake)
+    for n, (cap, uri) in enumerate((("$5M", "d.txt"), ("$7M", "e.txt"))):
+        _answer(fake, "supersedes", cap, "$3M")
+        newer = app.ingest_text(OTHER.replace("$3M", cap), document_type=app.document_classes[0], uri=uri,
+                                metadata={"signed_at": "2025-06-01T00:00:00Z"}).facts[0]
+        Fact.get(newer.id).retract("a draft")
+        if n == 0:  # the pair is open again, and a person settles it
+            app.settle_contradiction(one.id, three.id, keep="both")
+    assert [Fact.get(f.id).status for f in (one, three)] == ["current", "current"] and app.contradictions() == []
+
+
+def test_keeping_one_side_settles_the_dropped_sides_other_pairs(make_app, fake):
+    app, one, three = _contradicting(make_app, fake)
+    inner = fake.choice
+
+    def choice(question, state, name):
+        if name.startswith("F") and "$4M" in state["new_fact"]["text"] \
+                and "$1M" in json.dumps(state["stored_facts"][name]):
+            return {k: (0.9 if k == "contradicts" else 0.01) for k, _ in question.options}
+        return inner(question, state, name)
+
+    fake.choice = choice
+    four = app.ingest_text(OTHER.replace("$3M", "$4M"), document_type=app.document_classes[0], uri="c.txt",
+                           metadata={"signed_at": "2025-03-01T00:00:00Z"}).facts[0]
+    assert len(app.contradictions()) == 2
+    app.settle_contradiction(one.id, three.id, keep=three.id)
+    assert [Fact.get(f.id).status for f in (one, three, four)] == ["retracted", "current", "current"]
+
+
 def test_search_carries_open_contradictions(make_app, fake):
     app, one, three = _contradicting(make_app, fake)
     hits = {h.fact.id: h for h in app.search_facts("liability cap")}

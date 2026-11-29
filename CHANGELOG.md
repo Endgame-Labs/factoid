@@ -5,14 +5,15 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 ## Unreleased
 
 - **A retract undoes what the fact did.** Retracting a fact that had superseded, ended, or corrected another left the
-  older fact retired, so nothing current was left. Now `fact.retract(reason)`, and keeping the other side of a
-  contradiction, restore each fact the retracted one changed, with the end date it had, unless a fact that is not
-  retracted still does. The retracted fact's open contradictions are settled, so the other side no longer stays
-  `contradicted` with no open pair. A contradiction the retracted fact settled as new evidence is open again.
+  older fact retired, so nothing current was left. Now `fact.retract(reason)` and `--keep` bring back each fact that
+  the retracted one changed, with the end date it had. A fact stays retired while a fact that is not retracted still
+  holds it. A fact from an older version of its document stays retired too. The retracted fact's open contradictions
+  are settled, with `fact.settled` events that say `how: retracted`. A contradiction that a now retracted fact settled
+  as new evidence is open again, with a `fact.contradicted` event on each side. The retract and its undo are one
+  transaction. The undo runs no project code, so a `restore` override and its hooks do not hear it.
   `fact.superseded` and `fact.ended` events gain `previous_valid_until`, and a restore writes `fact.restored` and
-  `fact.updated` events, which exports pick up.
-- **An undo runs no project code.** It restores a fact through the store, with the reason on its `fact.restored`
-  event, so a project's `restore` override and its `before_restore` and `after_restore` hooks do not run then.
+  `fact.updated` events, which exports pick up. A fact retired before this version keeps its end date when it comes
+  back, and a retract made before the upgrade is not undone.
 
 ## 0.1.31 (2026-11-27)
 

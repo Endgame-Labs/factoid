@@ -1126,17 +1126,19 @@ class Factoid:
             raise ValueError(f"keep must be {fact_id}, {other_id}, or both")
         dropped = None if keep == "both" else (other_id if keep == fact_id else fact_id)
         data = {"how": "picked", "kept": keep, **({"reason": reason} if reason else {}), **({"by": by} if by else {})}
-        row = self.store.fact_row(dropped) if dropped else None
-        if not self.store.settle(fact_id, other_id, dropped=dropped, **data):
-            raise LookupError(f"no open contradiction between {fact_id} and {other_id}")
-        if row is not None and row["status"] in ("current", "contradicted"):
-            self._undo_changes(dropped)
+        with self.store.tx():  # the retract of the dropped side and its undo, together
+            row = self.store.fact_row(dropped) if dropped else None
+            if not self.store.settle(fact_id, other_id, dropped=dropped, **data):
+                raise LookupError(f"no open contradiction between {fact_id} and {other_id}")
+            if row is not None and row["status"] in ("current", "contradicted"):
+                self._undo_changes(dropped)
 
     def _undo_changes(self, fact_id: str, seen: frozenset[str] = frozenset()) -> None:
         """Undo what a fact changed while it stood, now that it is retracted. Its open contradictions are settled. Each
         fact it superseded, ended, or corrected is restored, with the end date it had before, unless a fact that is not
-        retracted still supersedes, ends, or corrects it. One a person retracted already has its own changes undone. A
-        `replaces` relation, from a document's new version, is left alone. Call it only on a retracted fact."""
+        retracted still supersedes, ends, or corrects it. A retracted fact among them has its own changes undone too. A
+        fact from an older version of its document, and a `replaces` relation, are left alone. Call it only on a
+        retracted fact."""
         self._settle_pairs(fact_id, how="retracted")
         seen |= {fact_id}
         changed = ("supersedes", "ends", "corrects")
@@ -1146,6 +1148,8 @@ class Factoid:
                 self._undo_changes(older.id, seen)
             if older is None or older.status not in ("superseded", "ended", "corrected"):
                 continue
+            if (self.store.fact_row(older.id)["revision"] or 0) < self.store.revision_count(older.document_id):
+                continue  # its document's newer version does not state it, as for a `replaced` fact
             holders = [h["fact_id"] for h in self.store.relations(older.id)
                        if h["other_id"] == older.id and h["relation"] in changed]
             if any(h["status"] != "retracted" for h in self.store.fact_rows(holders)):
@@ -1156,11 +1160,11 @@ class Factoid:
                           if e["type"] in ("fact.superseded", "fact.ended")), None)
             # through the store, as `settle` does: an undo runs no project override or hook
             self.store.set_status(older.id, "current", "restored", reason=f"{fact_id} was retracted")
-            if first is not None:  # a correction alone left the end date as it was
-                self.store.set_fields(older.id, valid_until=first.get("previous_valid_until"))
-            for d in (json.loads(e["data"]) for e in events if e["type"] == "fact.settled"):
-                settled_by_it = d.get("how") == "evidence" and d.get("by") == fact_id
-                other = self.store.fact_row(d["other"]) if settled_by_it else None
+            if first is not None and "previous_valid_until" in first:  # not after a correction, or an older Factoid
+                self.store.set_fields(older.id, valid_until=first["previous_valid_until"])
+            for d in (json.loads(e["data"]) for e in events[since + 1:] if e["type"] == "fact.settled"):
+                by = self.store.fact_row(d["by"]) if d.get("by") else None  # the new evidence, if it was a fact
+                other = self.store.fact_row(d["other"]) if by is not None and by["status"] == "retracted" else None
                 if other is not None and other["status"] in ("current", "contradicted"):
                     self.store.relate(older.id, other["id"], "contradicts")
                     for side, with_ in ((older.id, other["id"]), (other["id"], older.id)):

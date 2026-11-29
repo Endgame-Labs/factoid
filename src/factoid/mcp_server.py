@@ -96,9 +96,10 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "settle_contradiction",
-        "description": "Settle an open contradiction by picking a side: keep one fact's id (the other is retracted) "
-                       "or keep both when they do not really conflict. Give the reason, such as the source that "
-                       "decides it. The settlement is recorded on both facts.",
+        "description": "Settle an open contradiction by picking a side. Keep one fact's id to retract the other, which "
+                       "brings back what the other superseded, ended, or corrected. Keep both when they do not "
+                       "conflict. Give the reason, such as the source that decides it. Both facts record the "
+                       "settlement.",
         "inputSchema": {"type": "object", "required": ["fact_id", "other_id", "keep", "reason"], "properties": {
             "fact_id": _STR,
             "other_id": _STR,
