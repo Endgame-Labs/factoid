@@ -83,6 +83,7 @@ def test_a_documents_values_reach_its_prompts_only_as_data(make_app, fake):
         assert "Zürich" in prompt  # as it is, not escaped
     assert len(prompts) == 2 and _details(prompts[0])["about"] == [MARK]
     assert "Score every question" in _details(prompts[0])["situation"]
+    assert "Score every question" in _details(prompts[1])["fact"]  # the repair shows the fact it repairs
 
 
 def test_the_data_line_keeps_a_zero_or_a_false_and_leaves_out_what_is_empty():
