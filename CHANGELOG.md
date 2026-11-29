@@ -7,10 +7,13 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 - **Context reaches every fact a document gives.** `context_entities()` links every fact from a document to what the
   document is about, but two kinds of fact missed the `context` link. Facts made from a structured document's cells
   got none, and a fact that resolve merged into a stored one as a duplicate added only its quotes. Both now get the
-  links. A cell that is the same on a keyed re-import gets the document's context as it is now, and loses what the
-  document no longer gives, as a restated fact does. The stored fact is indexed again with the vector it has, so
-  `entity.facts()` and `search_facts(about=...)` find it under each confirming document's context. A cell of a
-  `resolve_cells` class gets the links after resolve, so it is not compared with every fact of the same context.
+  links, and so does a cell that is the same on a keyed re-import. The stored fact is indexed again with the vector it
+  has, so `entity.facts()` and `search_facts(about=...)` find it under each confirming document's context. A cell of
+  a `resolve_cells` class gets the links after resolve, so it is not compared with every fact of the same context.
+- **An unchanged cell keeps an old owner's context.** A mention does not record which document gave it, so a cell that
+  is the same on a keyed re-import under a new owner keeps the old owner's link and gains the new one.
+- **A restated prose fact loses a confirming note's context.** When a prose fact's own document is read again, the fact
+  loses the `context` links that confirming notes gave, as it already loses their quotes.
 
 ## 0.1.31 (2026-11-27)
 
