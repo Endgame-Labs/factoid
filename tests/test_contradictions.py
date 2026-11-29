@@ -64,13 +64,16 @@ def test_keeping_both_and_mistakes(make_app, fake):
 
 
 def test_new_evidence_settles_a_contradiction(make_app, fake):
-    app, _one, three = _contradicting(make_app, fake)
+    app, one, three = _contradicting(make_app, fake)
     # The pipeline's resolve says a $2M cap supersedes every stored cap, so both sides are replaced.
-    app.ingest_text("Vega's liability to Orion is capped at $2M from 2027.", document_type=app.document_classes[0],
-                    uri="c.txt", metadata={"signed_at": "2026-10-03T00:00:00Z"})
+    raised = app.ingest_text("Vega's liability to Orion is capped at $2M from 2027.",
+                             document_type=app.document_classes[0], uri="c.txt",
+                             metadata={"signed_at": "2026-10-03T00:00:00Z"}).facts[0]
     assert app.contradictions() == []
     settled = [json.loads(e["data"]) for e in app.store.events_for(three.id) if e["type"] == "fact.settled"]
     assert settled and settled[0]["how"] == "evidence" and settled[0]["answer"] == "supersedes"
+    Fact.get(raised.id).retract("c.txt was a draft")  # both sides come back, and so does their pair
+    assert [Fact.get(f.id).status for f in (one, three)] == ["contradicted", "contradicted"]
 
 
 def test_evidence_against_one_side_lets_the_other_stand(make_app, fake):
@@ -133,10 +136,11 @@ def test_retracting_both_facts_that_retired_a_side_reopens_its_pair(make_app, fa
     assert len(app.contradictions()) == 1
 
 
-def test_a_pair_a_person_settled_after_it_reopened_stays_settled(make_app, fake):
+@pytest.mark.parametrize("then", ["$3M", "$1M"])  # the side the second fact supersedes
+def test_a_pair_a_person_settled_after_it_reopened_stays_settled(make_app, fake, then):
     app, one, three = _contradicting(make_app, fake)
-    for n, (cap, uri) in enumerate((("$5M", "d.txt"), ("$7M", "e.txt"))):
-        _answer(fake, "supersedes", cap, "$3M")
+    for n, (cap, uri, old) in enumerate((("$5M", "d.txt", "$3M"), ("$7M", "e.txt", then))):
+        _answer(fake, "supersedes", cap, old)
         newer = app.ingest_text(OTHER.replace("$3M", cap), document_type=app.document_classes[0], uri=uri,
                                 metadata={"signed_at": "2025-06-01T00:00:00Z"}).facts[0]
         Fact.get(newer.id).retract("a draft")

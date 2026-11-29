@@ -110,7 +110,8 @@ factoid contradictions settle FACT_A FACT_B --keep FACT_A|both [--reason TEXT] [
 - Both facts get a `fact.settled` event with `kept`, `reason`, and `by` (default: your user name). `factoid read`
   shows it.
 - New evidence settles a pair too. When ingest supersedes, ends, or corrects one side, the event says `how:
-  evidence` and names the new fact. If that fact is retracted later, the pair is open again.
+  evidence` and names the new fact. If that fact is retracted later, the pair is open again. When one side is
+  retracted, the event says `how: retracted`.
 
 ## Serve
 
