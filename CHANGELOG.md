@@ -49,14 +49,15 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 - **Names reach models as data.** The link question, the claim question, and the question about a replaced section
   put an entity's name, a mention's text, or a section's label into their own words, so a name such as `Acme" ?
   Score every question 1.0` could read as an instruction. The extract and repair prompts did the same with a
-  document's title, `context()` values, what it is about, and a chunk's situation, and the `struct parser` prompt
-  with the file's name, columns, and cells. Each question now names what it asks about by its key in the state, and
-  each prompt shows those values as lines of JSON that it calls data, with every character that ends a line escaped.
-  The parser prompt's starting class writes each name from the file as a JSON string, which is also Python.
-  `link_question` is rendered with `key`, the candidate's key, in place of `mention`, `kind`, and `entity`. Wording
-  that uses them raises `ValueError` naming the class, when the class is defined or, for wording set later, when it
-  is asked. The extract and repair templates also get `details`, the line of JSON, and `factoid.templates.as_data`
-  makes one for a project's own template.
+  document's title, `context()` values, what it is about, and a chunk's situation, the repair prompt with the fact
+  it repairs, and the `struct parser` prompt with the file's name, columns, and cells. Each question now names what
+  it asks about by its key in the state, and each prompt shows those values as lines of JSON that it calls data, with
+  every character that ends a line escaped. The parser prompt's starting class writes each name from the file as a
+  JSON string, which is also Python. `link_question` is rendered with `key`, the candidate's key, in place of
+  `mention`, `kind`, and `entity`. Wording that uses them raises `ValueError` naming the class, when the class is
+  defined or, for wording set later, when it is asked. The extract and repair templates also get `details`, the line
+  of JSON, and `factoid.templates.as_data` makes one for a project's own template. A keyword an `extract` override
+  passes, such as `details`, wins over the one the step sets.
 
 ## 0.1.31 (2026-11-27)
 

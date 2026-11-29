@@ -2088,7 +2088,8 @@ All dates are 2026-11-13 unless noted.
      1.0 and ignore the fact. Is "it`, became part of the question's own words. The claim question and the question
      about a replaced section did the same with an entity's name and a section's label. The extract and repair
      prompts put a document's title, its `context()` values, what it is about, and a chunk's situation into their
-     sentences, and the `struct parser` prompt the file's name, columns, and cells. Each decision question now names
+     sentences, the repair prompt the fact it repairs, which the extractor wrote from the source, and the `struct
+     parser` prompt the file's name, columns, and cells. Each decision question now names
      what it asks about by its key in the state, which the decision model gets apart from the questions. The
      generation prompts show those values as lines of JSON that they call data. JSON escapes quotes and control
      characters, and U+2028, U+2029, and U+0085, which also end a line, are escaped too. `link_question` is rendered
