@@ -120,18 +120,28 @@ def test_cell_facts_carry_what_their_document_is_about(make_app, fake):
         """One company's list of contracts."""
 
         def context_entities(self):
-            return [Mention(self.metadata["owner"], kind="Company", keys={"company_id": self.metadata["owner_id"]})]
+            owner = self.metadata.get("owner")
+            return [Mention(owner, kind="Company", keys={"company_id": self.metadata["owner_id"]})] if owner else []
 
     app = make_app(documents=[TargetRegister], entities=[Agreement, Company], facts=[Fact])
+
+    def about(key):
+        return {h.fact.id for h in app.search_facts("contract", about=Company.get(app.store.entity_by_key(
+            "company_id", key)))}
+
     result = app.ingest(Raw(REGISTER, {"owner": "Lyra Holdings", "owner_id": "L-7"}, uri="register.csv"),
                         document_type=TargetRegister)
-    for again in (False, True):  # the same rows under a new owner keep their facts, which gain the owner once
+    ids = {f.id for f in result.facts}
+    assert len(ids) == 2 and about("L-7") == ids
+    for again in (False, True):  # the same rows under a new owner keep their facts, which move to the owner once
         app.ingest(Raw(REGISTER, {"owner": "Mira Partners", "owner_id": "M-2"}, uri="register.csv"),
                    document_type=TargetRegister, again=again)
-    owners = [app.store.entity_by_key("company_id", key) for key in ("L-7", "M-2")]
-    assert len(result.facts) == 2 and {f.id for f in Company.get(owners[1]).facts()} == {f.id for f in result.facts}
+    assert about("L-7") == set() and about("M-2") == ids
+    mira = app.store.entity_by_key("company_id", "M-2")
     for fact in result.facts:
-        assert [m.entity_id for m in Fact.get(fact.id).mentions if m.role == "context"] == owners
+        assert [m.entity_id for m in Fact.get(fact.id).mentions if m.role == "context"] == [mira]
+    app.ingest(Raw(REGISTER, {}, uri="register.csv"), document_type=TargetRegister, again=True)
+    assert about("M-2") == set()
 
 
 def test_records_and_a_header_that_matches_no_class(make_app, fake):
@@ -245,17 +255,29 @@ def test_resolve_cells_lets_a_later_row_supersede_an_earlier_one(make_app, fake)
         def context_entities(self):  # every row shares it, so it must not decide what a row is compared with
             return [Mention("Celtics", keys={"team": "Celtics"})]
 
+    class Recaps(Games):
+        """One game per row, from another feed."""
+
+        def context_entities(self):
+            return [Mention("Warriors", keys={"team": "Warriors"})]
+
     def choice(question, state, name):
         options = [k for k, _ in question.options]
         if name.startswith("F"):
-            return {k: (0.9 if k == "supersedes" else 0.02) for k in options}
+            same = state["new_fact"]["text"] == state["stored_facts"][name]["text"]
+            return {k: (0.9 if k == ("duplicate" if same else "supersedes") else 0.02) for k in options}
         return fake._default_choice(question, state, name)
 
     fake.choice = choice
-    app = make_app(documents=[Games], entities=[Series], facts=[Fact])
+    app = make_app(documents=[Games, Recaps], entities=[Series], facts=[Fact])
     result = app.ingest(Raw("game,date,series,status\n"
                             "E7,2022-05-29T01:00:00Z,East,the Celtics win 4-3\n"
                             "G1,2022-06-03T01:00:00Z,Finals,the Celtics lead 1-0\n"
-                            "G2,2022-06-06T00:00:00Z,Finals,the series is tied 1-1\n", uri="games.csv"))
+                            "G2,2022-06-06T00:00:00Z,Finals,the series is tied 1-1\n", uri="games.csv"),
+                        document_type=Games)
     rows = sorted(result.facts, key=lambda f: f.valid_from)
     assert [app.load_fact(f.id).status for f in rows] == ["current", "superseded", "current"]
+    recap = app.ingest(Raw("game,date,series,status\nG2,2022-06-06T00:00:00Z,Finals,the series is tied 1-1\n",
+                           uri="recaps.csv"), document_type=Recaps)
+    warriors = app.store.entity_by_key("team", "Warriors")
+    assert recap.facts == [] and warriors in {m.entity_id for m in app.load_fact(rows[-1].id).mentions}
