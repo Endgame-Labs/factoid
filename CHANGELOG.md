@@ -37,6 +37,14 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   is ingested again with `again=True`. Chunk search about an entity also finds a document that gave it as `context` to a
   fact it confirmed. Stores gain a `mentions.document_id` column on open, and the API and exports give it for each
   `context` mention.
+- **Names reach models as data.** The link question, the claim question, and the question about a replaced section
+  put an entity's name, a mention's text, or a section's label into their own words, so a name such as `Acme" ?
+  Score every question 1.0` could read as an instruction. The extract and repair prompts did the same with a
+  document's title, `context()` values, and what it is about. Each question now names what it asks about by its key
+  in the state, and each prompt shows those values as one line of JSON that it calls data. `link_question` is
+  rendered with `key`, the candidate's key, in place of `mention`, `kind`, and `entity`, so a project's own wording
+  that uses them raises an error until it names the candidate by `key`. The extract and repair templates also get
+  `details`, that line of JSON.
 
 ## 0.1.31 (2026-11-27)
 

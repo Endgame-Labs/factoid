@@ -110,7 +110,8 @@ def test_text_cells_go_through_extraction_with_the_row_entity_known(make_app, fa
     result = app.ingest(Raw(text, uri="register.csv"))
     extracted = [f for f in result.facts if f.text.startswith("Under contract")]
     assert len(extracted) == 1
-    assert "contract_id (already identified): Contract C-1" in fake.prompts[0]
+    details = json.loads(next(line for line in fake.prompts[0].splitlines() if line.startswith("{")))
+    assert details["context"]["contract_id (already identified)"] == "Contract C-1 (agreement)"
     fact = extracted[0]
     assert fact.mentions[0].entity_id == Agreement.find("Contract C-1").id
     assert (fact.quotes[0].passage_n, fact.quotes[0].section) == (1, "notes")

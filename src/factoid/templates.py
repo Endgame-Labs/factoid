@@ -8,12 +8,13 @@ built-in ones, which are found under the `factoid/` prefix: `{% extends "factoid
 from __future__ import annotations
 
 import inspect
+import json
 from pathlib import Path
 from typing import Any
 
 import jinja2
 
-__all__ = ["BUILTIN_DIR", "Template", "builtin", "render", "template"]
+__all__ = ["BUILTIN_DIR", "Template", "as_data", "builtin", "render", "template"]
 
 BUILTIN_DIR = Path(__file__).parent / "prompts"
 
@@ -80,6 +81,13 @@ def builtin(name: str) -> Template:
     """A built-in template, such as `builtin("extract.md.j2")`."""
     full = BUILTIN_DIR / name
     return Template(full.read_text(), f"factoid/{name}", BUILTIN_DIR)
+
+
+def as_data(values: dict[str, Any]) -> str:
+    """Values from a source as one line of JSON, without the empty ones, for a prompt that shows the line as data.
+    JSON escapes quotes and newlines, so no value can end the line or read as the prompt's own words."""
+    kept = {key: value for key, value in values.items() if value}
+    return json.dumps(kept, ensure_ascii=False, default=str) if kept else ""
 
 
 def render(wording: str | Template, **context: Any) -> str:

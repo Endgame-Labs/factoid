@@ -562,7 +562,7 @@ class Person(Entity):
     unique_keys = ["email"]
     role: str
     link_threshold = 0.85
-    link_question = "Is this mention the same person as {{ entity.name }}?"
+    link_question = "Is the mention the same person as candidate {{ key }}?"
 ```
 
 Every entity link on a fact carries a role (`subject`, `about`, `speaker`, or `context`), the method that created the
