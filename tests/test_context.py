@@ -1,4 +1,6 @@
-from test_pipeline import Company, Contract, _answer, build
+import json
+
+from test_pipeline import Company, Contract, _answer, build, extractor
 
 from factoid import Fact, Mention
 
@@ -39,12 +41,25 @@ def test_a_duplicate_brings_its_documents_context_to_the_stored_fact(make_app, f
     app = build(make_app, fake)
     app.document_classes.append(CallNote)
     _answer(fake, "duplicate", "pilot plan", "pilot plan")
-    text = "The rep agreed to send a pilot plan by 10 November 2026."
-    first = app.ingest_text(text, document_type=CallNote, uri="note-1.txt", metadata={
-        "signed_at": "2026-11-01T00:00:00Z", "account": "Brightwater Logistics", "crm_id": "001A"})
-    second = app.ingest_text(text, document_type=CallNote, uri="note-2.txt", metadata={
-        "signed_at": "2026-11-03T00:00:00Z", "account": "Lakeside Freight", "crm_id": "002B"})
+
+    def naming_lakeside(prompt):  # the second note's fact names its account itself
+        out = json.loads(extractor(prompt))
+        for fact in out["facts"]:
+            if "Lakeside" in fact["text"]:
+                fact["mentions"].append({"name": "Lakeside Freight", "kind": "company", "role": "about"})
+        return json.dumps(out)
+
+    fake.generator = naming_lakeside
+    first = app.ingest_text("The rep agreed to send a pilot plan.", document_type=CallNote, uri="note-1.txt",
+                            metadata={"signed_at": "2026-11-01T00:00:00Z", "account": "Brightwater Logistics",
+                                      "crm_id": "001A"})
+    embed, embedded = fake.embed, []
+    fake.embed = lambda texts: (embedded.extend(texts), embed(texts))[1]
+    second = app.ingest_text("Lakeside's rep agreed to send a pilot plan.", document_type=CallNote, uri="note-2.txt",
+                             metadata={"signed_at": "2026-11-03T00:00:00Z", "account": "Lakeside Freight",
+                                       "crm_id": "002B"})
     assert second.facts == [] and second.duplicates == 1
+    assert first.facts[0].text not in embedded  # indexed again with the vector it has
     lakeside = Company.get(app.store.entity_by_key("crm_id", "002B"))
     assert [f.id for f in lakeside.facts()] == [first.facts[0].id]
     assert [h.fact.id for h in app.search_facts("pilot plan", about=lakeside)] == [first.facts[0].id]

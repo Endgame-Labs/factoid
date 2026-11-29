@@ -1132,7 +1132,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   and `Ignore` columns; CSV, TSV, JSONL, JSON arrays, and `from_records`. Choices the spec left open:
   - A templated cell's fact skips the fact evals and resolve, since no model wrote it. A class that reports a
     changing state row by row (a series score after each game) sets `resolve_cells = True`, and its cell facts then
-    go through resolve like extracted ones. It still runs classify,
+    go through resolve like extracted ones. They get the document's `context` links after resolve, since every row
+    shares them, so a row is compared only with facts that share its own entities. It still runs classify,
     validate, and assess, so it gets traits and time properties. Its quote is the cell: the row number as the
     passage, the column as the section, and the row's span in the file.
   - The row key and column are kept in the fact's `scores["cell"]`, which is how a re-import finds the fact to
@@ -1343,9 +1344,10 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   `merge`, `split`, and `retype` commands, and fingerprint-driven `rebuild`.
 - **`situate`:** the setting `situate = True` runs the built-in step (`situate_chunk`); a method named `situate` on a
   class replaces it.
-- **A duplicate** adds its quotes to the stored fact, which restarts its clock, and writes no event. It also adds
-  its document's `context` mentions that the stored fact does not link yet, each with an `entity.linked` event, and
-  indexes the fact again, so search finds it under that entity (decision 117).
+- **A duplicate** adds its quotes to the stored fact, which restarts its clock, with no fact event. It also links the
+  stored fact to each of its document's `context` entities that the fact does not link yet, with an `entity.linked`
+  event each, and indexes the fact again with the vector it has, so search finds it under that entity (decision 117).
+  A cell that is the same on a keyed re-import gets its document's context the same way.
 - **A retract undoes what the fact did** (decision 151, Proposed). When `Fact.retract` or `--keep` retracts a fact
   that still stood, its open contradictions are settled with `how: retracted`, and each fact it superseded, ended, or
   corrected that still has that status is restored, unless a fact that is not retracted still holds it there. The
