@@ -962,6 +962,7 @@ def test_an_undo_passes_through_a_fact_no_document_states(make_app, fake):
     _answer(fake, "supersedes", "$3M", "$2M")
     three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-09-01T00:00:00Z", "c.txt").facts[0]
     app.withdraw_document(two.document_id)
+    assert Fact.get(old.id).status == "superseded"  # what a retired fact did stays until what retired it goes
     Fact.get(three.id).retract("c.txt was a draft")
     assert [Fact.get(f.id).status for f in (old, two, three)] == ["current", "replaced", "retracted"]
 

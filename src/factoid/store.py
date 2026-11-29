@@ -382,16 +382,20 @@ class Store:
                           "(select fact_id from quotes where document_id = ?) order by rowid", (document_id,))
 
     def withdraw(self, fact_id: str, document_id: str, reason: str) -> list[str]:
-        """Take a document's quotes and `context` mentions off a fact, with a `fact.updated` event. Returns the
-        documents that still quote it. When the fact's own document left and others remain, the one read first owns
-        it now, with the chunk that holds its first quote and its date, which a `valid_from` at the old date follows."""
+        """Take a document's quotes and `context` mentions off a fact, with a `fact.updated` event, and the owner's
+        `context` mentions with no document when the owner leaves. Returns the documents that still quote it. When the
+        fact's own document left and others remain, the one read first owns it now, with the chunk that holds its
+        first quote and its date, which a `valid_from` at the old date follows."""
         with self.tx() as db:
-            db.execute("delete from quotes where fact_id = ? and document_id = ?", (fact_id, document_id))
-            db.execute("delete from mentions where fact_id = ? and document_id = ?", (fact_id, document_id))
-            left = [r["document_id"] for r in db.execute(
-                "select document_id from quotes where fact_id = ? group by document_id", (fact_id,)).fetchall()]
             owner = db.execute("select document_id, source_datetime, valid_from from facts where id = ?",
                                (fact_id,)).fetchone()
+            db.execute("delete from quotes where fact_id = ? and document_id = ?", (fact_id, document_id))
+            db.execute("delete from mentions where fact_id = ? and document_id = ?", (fact_id, document_id))
+            if owner is not None and owner["document_id"] == document_id:  # a context no document gave is the owner's
+                db.execute("delete from mentions where fact_id = ? and role = 'context' and document_id is null",
+                           (fact_id,))
+            left = [r["document_id"] for r in db.execute(
+                "select document_id from quotes where fact_id = ? group by document_id", (fact_id,)).fetchall()]
             moved: dict[str, Any] = {}
             if left and owner is not None and owner["document_id"] == document_id:
                 heir = db.execute(  # the order a document was first read in, which a re-save does not change

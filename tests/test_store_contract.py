@@ -206,7 +206,9 @@ def test_a_documents_quotes_and_context_belong_to_it(store):
     assert [q["document_id"] for q in store.quotes_of(["f1"])] == ["doc_2", "doc_1", "doc_1"]
     assert [(m["entity_id"], m["document_id"]) for m in store.mentions("f1")] == [("e2", "doc_2"), ("e1", None)]
     assert [r["id"] for r in store.facts_quoting("doc_2")] == ["f1"]
+    store.add_mentions([{"fact_id": "f1", "text": "Vega", "role": "context", "entity_id": "e1", "method": "context"}])
     assert store.withdraw("f1", "doc_1", "withdrawn") == ["doc_2"]
+    assert [(m["role"], m["document_id"]) for m in store.mentions("f1")] == [("context", "doc_2"), ("about", None)]
     row = store.fact_row("f1")
     moved = {"document_id": "doc_2", "chunk_id": "doc_2_c0", "revision": 0,
              "source_datetime": "2025-01-01T00:00:00.000000Z"}
@@ -225,6 +227,9 @@ def test_dropping_context_takes_only_what_that_document_gave(store):
                          "document_id": d} for d in ("doc_1", "doc_2", None)])
     store.drop_context("f1", "doc_1", ["e2"])  # one with no document is the fact's own document's
     assert [m["document_id"] for m in store.mentions("f1")] == ["doc_2"] and _types(store, "f1")[-1] == "fact.updated"
+    store.add_mentions([{"fact_id": "f1", "text": "Lyra", "role": "context", "entity_id": "e2", "method": "context"}])
+    store.withdraw("f1", "doc_2", "withdrawn")  # not the owner, so the context no document gave stays
+    assert [m["document_id"] for m in store.mentions("f1")] == [None]
 
 
 def test_a_store_made_before_witnesses_opens_and_keeps_them(tmp_path):

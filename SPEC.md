@@ -1375,8 +1375,9 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   the retracted fact is open again, with a `fact.contradicted` event on each side, if the other side still stands.
 - **Witnesses** (decision 152, Proposed). `mentions.document_id` names the document that gave a `context` mention;
   stores made before it get the column empty, and the owner's next save replaces those `context` mentions with its
-  own. `store.withdraw` takes one document's quotes and context off a fact and hands the fact to the remaining witness
-  with the earliest `document.saved` event, with the chunk that holds its first quote and its `source_datetime`.
+  own. `store.withdraw` takes one document's quotes and context off a fact, and when that is the owner, the context
+  with no document too. It hands the fact to the remaining witness with the earliest `document.saved` event, with the
+  chunk that holds its first quote and its `source_datetime`.
   `store.save_fact` replaces only the rows of the documents it quotes. `_similar_facts` filters the index by
   `document_id`, so `distinct` sees only the fact's own document, and is not asked when it has nothing to list.
   `related_facts` drops its entity filter for a fact that links no entity. The API and exports give each `context`
