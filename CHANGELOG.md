@@ -12,6 +12,9 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   fact is indexed again with the vector it has, so `entity.facts()` and `search_facts(about=...)` find it under each
   confirming document's context. A cell of a `resolve_cells` class gets the links after resolve, so it is not
   compared with every fact of the same context.
+- **A context entity with keys is linked only by key.** A `context_entities()` mention whose keys matched no entity
+  was linked to any entity with the same name, so a second record called "Acme" took the first one's facts. Now a
+  mention with keys is linked by key or created with them. A mention with no keys is still linked by exact name.
 - **A retract undoes what the fact did.** Retracting a fact that had superseded, ended, or corrected another left the
   older fact retired, so nothing current was left. Now `fact.retract(reason)`, and keeping the other side of a
   contradiction, restore each fact the retracted one changed, with the end date it had, unless a fact that is not
