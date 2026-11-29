@@ -2,7 +2,7 @@ import json
 
 from test_pipeline import Company, Contract, SourceFact, _answer, build, extractor
 
-from factoid import Fact, Mention
+from factoid import Entity, Fact, Mention
 
 
 def _details(prompt):
@@ -72,6 +72,19 @@ def test_a_keyed_context_joins_the_entity_its_name_found_in_text(make_app, fake)
                     metadata={"signed_at": "2026-11-01T00:00:00Z", "account": "Vega", "crm_id": "001A"})
     vega = Company.find("Vega")
     assert len(app.store.entities_named("Vega")) == 1 and app.store.entity_by_key("crm_id", "001A") == vega.id
+
+
+def test_a_keyed_context_joins_only_an_entity_of_its_class(make_app, fake):
+    class Product(Entity):
+        """Something a company sells."""
+
+    app = build(make_app, fake)
+    app.document_classes.append(CallNote)
+    app.entity_classes.append(Product)
+    product = Product.create("Acme")
+    app.ingest_text("The rep agreed to send a pilot plan.", document_type=CallNote, uri="n.txt",
+                    metadata={"signed_at": "2026-11-01T00:00:00Z", "account": "Acme", "crm_id": "001A"})
+    assert app.store.entity_by_key("crm_id", "001A") not in (None, product.id)
 
 
 def test_a_context_with_no_keys_is_linked_by_its_name(make_app, fake):
