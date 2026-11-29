@@ -2093,7 +2093,4 @@ All dates are 2026-11-13 unless noted.
      generation prompts show those values as lines of JSON that they call data. JSON escapes quotes and control
      characters, and U+2028, U+2029, and U+0085, which also end a line, are escaped too. `link_question` is rendered
      with `key` alone and is checked when its class is defined, so a project's wording that used `mention`, `kind`,
-     or `entity` fails there, before any document is stored or any model is paid. In the amendments_fresh runs, the
-     first wording ("Is the mention the same thing as candidate E0?", "Is fact F1 about the entity?") accepted about a
-     quarter fewer links than main and up to half more claims, and `linking` recall fell from 9 of 12 to 8 of 12. Both
-     questions now name the state fields they compare. That wording is not yet measured.
+     or `entity` fails there, before any document is stored or any model is paid.

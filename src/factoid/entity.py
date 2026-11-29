@@ -61,9 +61,7 @@ class Entity(Registered, ModelCalls):
     link_threshold: ClassVar[float | None] = None
     #: Asked when a mention may match an existing entity. `key` names the candidate in the question's state, which
     #: holds the mention and each candidate as data.
-    link_question: ClassVar[str] = (
-        "Is `mention` the same thing as candidate {{ key }} in `candidates`, judging by names, kinds, and aliases?"
-    )
+    link_question: ClassVar[str] = "Is the mention the same thing as candidate {{ key }}?"
     #: Guidance for discovery: what belongs in this class.
     discovery_guidance: ClassVar[str] = ""
 

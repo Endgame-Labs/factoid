@@ -1020,7 +1020,7 @@ class Factoid:
         keys = [f"F{i + 1}" for i in range(len(facts))]
         state = {"entity": {"name": entity.name, "kind": entity.kind},
                  "facts": {k: f.text for k, f in zip(keys, facts)}}
-        questions = {k: Noul(f"Does fact {k} refer to the entity in `entity`?") for k in keys}
+        questions = {k: Noul(f"Is fact {k} about the entity?") for k in keys}
         with labelled("claim"):
             judgments = self.client.ask(state, questions)
         claimed = 0
