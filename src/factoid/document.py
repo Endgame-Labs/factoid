@@ -411,14 +411,14 @@ class ProseDocument(Document):
         `return super().extract(chunk, thread=summary)`.
         """
         dated = self.dated()
-        context, about = self.context(), [m.text for m in self.context_entities()]
+        shown, about = self.context(), [m.text for m in self.context_entities()]
         prompt = render(
             type(self).extract_prompt,
             document={"type": self.type, "title": self.title, "text": self.text,
                       "source_datetime": format_datetime(dated) if dated else None},
-            context=context,
+            context=shown,
             about=about,
-            details=as_data({"title": self.title, "context": context, "about": about, "situation": chunk.situation}),
+            details=as_data({"title": self.title, "context": shown, "about": about, "situation": chunk.situation}),
             situation=chunk.situation,
             guidance=self.extraction_guidance(),
             passages=chunk.passages,
