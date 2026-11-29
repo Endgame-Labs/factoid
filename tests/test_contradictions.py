@@ -6,7 +6,7 @@ import urllib.request
 
 import pytest
 from test_mcp import _call, _data, _session
-from test_pipeline import build
+from test_pipeline import _answer, build
 
 from factoid import Fact
 from factoid.mcp_server import Server
@@ -105,9 +105,24 @@ def test_search_carries_open_contradictions(make_app, fake):
 
 
 def test_a_retracted_side_closes_the_pair_everywhere(make_app, fake):
-    app, one, _three = _contradicting(make_app, fake)
+    app, one, three = _contradicting(make_app, fake)
     Fact.get(one.id).retract("re-ingested")
     assert app.contradictions() == [] and app.stats()["open_contradictions"] == 0
+    assert Fact.get(three.id).status == "current"
+
+
+def test_keeping_one_side_restores_what_the_other_superseded(make_app, fake):
+    app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
+    old = app.ingest_text(CAP, document_type=app.document_classes[0], uri="a.txt",
+                          metadata={"signed_at": "2025-03-01T00:00:00Z"}).facts[0]
+    raised = app.ingest_text(CAP.replace("$1M", "$2M"), document_type=app.document_classes[0], uri="b.txt",
+                             metadata={"signed_at": "2025-06-01T00:00:00Z"}).facts[0]
+    _answer(fake, "contradicts", "never signed", "$2M")
+    email = app.ingest_text("Vega and Orion never signed the amendment that raised the supply agreement's cap.",
+                            document_type=app.document_classes[0], uri="c.txt",
+                            metadata={"signed_at": "2025-07-01T00:00:00Z"}).facts[0]
+    app.settle_contradiction(raised.id, email.id, keep=email.id, reason="the amendment is unsigned")
+    assert [Fact.get(f.id).status for f in (old, raised, email)] == ["current", "retracted", "current"]
 
 
 def test_a_fact_in_two_pairs_stays_contradicted_until_both_settle(make_app, fake):

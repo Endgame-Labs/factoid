@@ -104,8 +104,9 @@ factoid contradictions settle FACT_A FACT_B --keep FACT_A|both [--reason TEXT] [
 
 - A pair is open while both facts are current or contradicted. `(stale)` marks a pair where a fact is past its
   `valid_until`, and `--fresh-only` leaves those out.
-- `--keep FACT_A` retracts the other fact. `--keep both` returns both to current, for facts that turn out not to
-  conflict. A fact in another open contradiction stays `contradicted`.
+- `--keep FACT_A` retracts the other fact, and brings back what that fact superseded, ended, or corrected, unless
+  another fact still does. `--keep both` returns both to current, for facts that turn out not to conflict. A fact in
+  another open contradiction stays `contradicted`.
 - Both facts get a `fact.settled` event with `kept`, `reason`, and `by` (default: your user name). `factoid read`
   shows it.
 - New evidence settles a pair too: when ingest supersedes, ends, or corrects one side, the event says `how:
