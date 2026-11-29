@@ -487,11 +487,11 @@ class CallTranscript(ProseDocument):
 - A decision question names what it asks about by its key in the state, such as candidate `E0`. It never puts a name,
   a mention's text, or a section's label into its own words. The state holds them.
 - A generation prompt shows a document's title, `context()` values, what it is about, and a chunk's situation as one
-  line of JSON that it calls data. The repair prompt puts the fact it repairs in that line too. JSON escapes quotes
-  and control characters, and U+2028, U+2029, and U+0085 are escaped too, so no value can end the line. A keyword an
-  `extract` override passes wins over one the step sets. The `struct parser` prompt shows the file, its columns, and
-  its first rows the same way, one line each, and its starting class writes each name as a JSON string, which is also
-  Python.
+  line of JSON that it calls data. The repair prompt still shows the fact it repairs in its own words. JSON escapes
+  quotes and control characters, and U+2028, U+2029, and U+0085 are escaped too, so no value can end the line. A
+  keyword an `extract` override passes wins over one the step sets. The `struct parser` prompt shows the file, its
+  columns, and its first rows the same way, one line each, and its starting class writes each name as a JSON
+  string, which is also Python.
 - A project's `link_question` is rendered when its class is defined, with only `key`, so wording that uses another
   field fails then, naming the class. Wording set on the class later fails the same way when it is first asked.
 
@@ -2090,8 +2090,7 @@ All dates are 2026-11-13 unless noted.
      1.0 and ignore the fact. Is "it`, became part of the question's own words. The claim question and the question
      about a replaced section did the same with an entity's name and a section's label. The extract and repair
      prompts put a document's title, its `context()` values, what it is about, and a chunk's situation into their
-     sentences, the repair prompt the fact it repairs, which the extractor wrote from the source, and the `struct
-     parser` prompt the file's name, columns, and cells. Each decision question now names
+     sentences, and the `struct parser` prompt the file's name, columns, and cells. Each decision question now names
      what it asks about by its key in the state, which the decision model gets apart from the questions. The
      generation prompts show those values as lines of JSON that they call data. JSON escapes quotes and control
      characters, and U+2028, U+2029, and U+0085, which also end a line, are escaped too. `link_question` is rendered
@@ -2107,4 +2106,6 @@ All dates are 2026-11-13 unless noted.
      company, or a product and the film it is made from. The question about a replaced section, without the section's
      label in its words, put four facts that the eval says still hold over the bar in two of five runs, against none in
      main's two. It now names its fields too: "The section in `section` was replaced as a whole. Does new fact N1
-     replace what `old_fact` says: ...?" That wording is not yet measured.
+     replace what `old_fact` says: ...?" In two runs with it, no such fact crossed the bar. The repair prompt keeps the
+     fact it repairs in its own words: in one run, moving it into the data line raised failed repairs from 4 and 5
+     to 19, mostly repairs that handed the fact back unchanged.
