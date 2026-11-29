@@ -277,6 +277,8 @@ Every class supports incremental levels of customization, and every level is opt
 - **Class settings**: set attributes for guidance, examples, traits, fact evals, thresholds, and models.
 - **Step wording**: set a Jinja string or `template("...")` on the class (such as `extract_prompt` or `link_question`)
   to replace the default prompt or decision question for a step.
+- **Values as data**: your own extract or repair template gets `context`, `about`, and `document.title` as they are.
+  Show them with `{{ details }}`, or with `as_data(values)` from `factoid.templates`, as one line of JSON data.
 - **Step methods and hooks**: override a step method in Python (calling `super()` to keep the default), or define
   `before_` and `after_` hooks.
 

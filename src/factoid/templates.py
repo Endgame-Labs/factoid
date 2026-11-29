@@ -85,9 +85,11 @@ def builtin(name: str) -> Template:
 
 def as_data(values: dict[str, Any]) -> str:
     """Values from a source as one line of JSON, without the empty ones, for a prompt that shows the line as data.
-    JSON escapes quotes and newlines, so no value can end the line or read as the prompt's own words."""
-    kept = {key: value for key, value in values.items() if value}
-    return json.dumps(kept, ensure_ascii=False, default=str) if kept else ""
+    JSON escapes quotes and control characters, and the three other characters that end a line are escaped here, so
+    no value can end the line or read as the prompt's own words. Other characters stay as they are, such as "é"."""
+    kept = {key: value for key, value in values.items() if value not in (None, "", [], {})}
+    line = json.dumps(kept, ensure_ascii=False, default=str) if kept else ""
+    return line.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029").replace("\x85", "\\u0085")
 
 
 def render(wording: str | Template, **context: Any) -> str:

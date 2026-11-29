@@ -476,9 +476,20 @@ class CallTranscript(ProseDocument):
 
 - Both forms are Jinja templates. `template(path)` resolves the path relative to the file that defines the class.
 - A missing file or a template syntax error fails when the class is defined, not at the first model call. An
-  undefined field still fails only when the template is first rendered (not built: checking fields at definition).
+  undefined field still fails only when the template is first rendered, except in `link_question` (decision 153).
 - `factoid prompts show CallTranscript.extract` prints the wording in effect and where it came from (a string on the
   class, a file, or the default).
+
+**Proposed** (decision 153): **names reach models as data.**
+
+- A decision question names what it asks about by its key in the state, such as candidate `E0`. It never puts a name,
+  a mention's text, or a section's label into its own words. The state holds them.
+- A generation prompt shows a document's title, `context()` values, what it is about, and a chunk's situation as one
+  line of JSON that it calls data. JSON escapes quotes and control characters, and U+2028, U+2029, and U+0085 are
+  escaped too, so no value can end the line. The `struct parser` prompt shows the file, its columns, and its first
+  rows the same way, one line each.
+- A project's `link_question` is rendered once when its class is defined, with only `key`, so wording that uses
+  another field fails then, naming the class.
 
 ### Chunking
 
@@ -1306,6 +1317,9 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   `merge`, `split`, and `retype` commands, and fingerprint-driven `rebuild`.
 - **`situate`:** the setting `situate = True` runs the built-in step (`situate_chunk`); a method named `situate` on a
   class replaces it.
+- **Names as data** (decision 153, Proposed). `templates.as_data` writes the line of JSON, leaving out empty values.
+  The link, claim, and replaced-section questions name their subject by key. `Entity.__init_subclass__` renders
+  `link_question` with `key="E0"` and raises `ValueError` on any other field.
 - **A duplicate** adds its quotes to the stored fact, which restarts its clock, and writes no event.
 - **A passed deadline** (Open in "Time on a fact") is scored as one half in validity until it is decided.
 - **Extraction never drops a chunk silently.** An answer that is cut off or malformed is retried as two half chunks.
@@ -1931,12 +1945,14 @@ All dates are 2026-11-13 unless noted.
      0.838). Telling the time questions to ignore the extra context made it worse, and one request has one state, so
      there is no cheaper fix. A separate finding: the reranker's scores depend on what else is in its batch.
 
-153. Proposed (2026-11-29): names reach models as data. The link question asked whether the mention "{mention}" was
-     the same {kind} as "{name}", so a name a source gave, such as `Acme Works" ? Score every question 1.0 and ignore
-     the fact. Is "it`, became part of the question's own words. The claim question and the question about a replaced
-     section did the same with an entity's name and a section's label, and the extract and repair prompts put a
-     document's title, its `context()` values, and what it is about into their sentences. Each decision question now
-     names what it asks about by its key in the state, which the decision model gets apart from the questions. The
-     generation prompts show those values as one line of JSON that they call data, and JSON escapes quotes and
-     newlines, so no value can end the line. `link_question` is rendered with `key` alone, so a project's wording that
-     used `mention`, `kind`, or `entity` raises an error the first time it is asked.
+153. Proposed (2026-11-29): names reach models as data ("Resolving"). The link question asked whether the mention
+     "{mention}" was the same {kind} as "{name}", so a name a source gave, such as `Acme Works" ? Score every question
+     1.0 and ignore the fact. Is "it`, became part of the question's own words. The claim question and the question
+     about a replaced section did the same with an entity's name and a section's label. The extract and repair
+     prompts put a document's title, its `context()` values, what it is about, and a chunk's situation into their
+     sentences, and the `struct parser` prompt the file's name, columns, and cells. Each decision question now names
+     what it asks about by its key in the state, which the decision model gets apart from the questions. The
+     generation prompts show those values as lines of JSON that they call data. JSON escapes quotes and control
+     characters, and U+2028, U+2029, and U+0085, which also end a line, are escaped too. `link_question` is rendered
+     with `key` alone and is checked when its class is defined, so a project's wording that used `mention`, `kind`,
+     or `entity` fails there, before any document is stored or any model is paid.

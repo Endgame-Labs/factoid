@@ -1,10 +1,16 @@
 import json
 
+import pytest
 from test_pipeline import Company, Contract, build
 
-from factoid import Fact
+from factoid import Entity, Fact
 
 META = {"signed_at": "2025-03-01T00:00:00Z"}
+
+
+def test_a_link_question_is_checked_when_its_class_is_defined():
+    with pytest.raises(ValueError, match=r"OldWording.link_question: 'entity' is undefined.*\{\{ key \}\}"):
+        type("OldWording", (Entity,), {"__doc__": "A company.", "link_question": 'Is it "{{ entity.name }}"?'})
 
 
 def test_an_outside_system_keeps_entities_in_step(make_app, fake):
