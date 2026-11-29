@@ -353,6 +353,8 @@ class Factoid:
             if entity_id is None:
                 kind = given.kind if klass is Entity else None
                 entity_id = klass.create(given.text, kind=kind, keys={k: str(v) for k, v in given.keys.items()}).id
+            # the name in the document's own text is this entity, not another of the same name
+            self.document_entities.setdefault(document.id, {})[" ".join(given.text.lower().split())] = entity_id
             out.append(Mention(text=given.text, kind=given.kind, role="context", entity_id=entity_id,
                                method="context", confidence=1.0))
         return out

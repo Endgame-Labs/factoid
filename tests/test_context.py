@@ -40,6 +40,14 @@ def test_each_fact_carries_what_its_document_is_about(make_app, fake):
 def test_two_things_with_one_name_and_different_keys_stay_apart(make_app, fake):
     app = build(make_app, fake)
     app.document_classes.append(CallNote)
+
+    def naming_acme(prompt):  # each fact names its account, as the extract prompt asks
+        out = json.loads(extractor(prompt))
+        for fact in out["facts"]:
+            fact["mentions"].append({"name": "Acme", "kind": "company", "role": "about"})
+        return json.dumps(out)
+
+    fake.generator = naming_acme
     facts = {}
     for crm_id, text in (("001A", "The rep agreed to send a pilot plan."), ("009Z", "Security signs off first.")):
         meta = {"signed_at": "2026-11-01T00:00:00Z", "account": "Acme", "crm_id": crm_id}
@@ -48,6 +56,21 @@ def test_two_things_with_one_name_and_different_keys_stay_apart(make_app, fake):
     ids = {crm_id: app.store.entity_by_key("crm_id", crm_id) for crm_id in facts}
     assert None not in ids.values() and len(set(ids.values())) == 2
     assert {crm_id: {f.id for f in Company.get(i).facts()} for crm_id, i in ids.items()} == facts
+
+
+def test_a_context_with_no_keys_is_linked_by_its_name(make_app, fake):
+    class KeylessNote(Contract):
+        """A note that names its account and gives no key for it."""
+
+        def context_entities(self):
+            return [Mention("Acme", kind="Company")]
+
+    app = build(make_app, fake)
+    app.document_classes.append(KeylessNote)
+    for uri, text in (("k1.txt", "The rep agreed to send a pilot plan."), ("k2.txt", "Security signs off first.")):
+        app.ingest_text(text, document_type=KeylessNote, uri=uri, metadata={"signed_at": "2026-11-01T00:00:00Z"})
+    acme = Company.find("Acme")
+    assert len(app.store.entities_named("Acme")) == 1 and len(acme.facts()) == 2
 
 
 def test_a_duplicate_brings_its_documents_context_to_the_stored_fact(make_app, fake):
