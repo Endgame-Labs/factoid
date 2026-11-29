@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from factoid import Entity, Fact, Identity, Ignore, Property, StructuredDocument, Text
+from factoid import Entity, Fact, Identity, Ignore, Mention, Property, StructuredDocument, Text
 from factoid.document import Raw
 from factoid.structured import read_rows
 
@@ -113,6 +113,19 @@ def test_text_cells_go_through_extraction_with_the_row_entity_known(make_app, fa
     fact = extracted[0]
     assert fact.mentions[0].entity_id == Agreement.find("Contract C-1").id
     assert (fact.quotes[0].passage_n, fact.quotes[0].section) == (1, "notes")
+
+
+def test_cell_facts_carry_what_their_document_is_about(make_app, fake):
+    class TargetRegister(ContractRegister):
+        """One company's list of contracts."""
+
+        def context_entities(self):
+            return [Mention("Lyra Holdings", kind="Company", keys={"company_id": "L-7"})]
+
+    app = make_app(documents=[TargetRegister], entities=[Agreement, Company], facts=[Fact])
+    result = app.ingest(Raw(REGISTER, uri="register.csv"), document_type=TargetRegister)
+    owner = Company.get(app.store.entity_by_key("company_id", "L-7"))
+    assert len(result.facts) == 2 and {f.id for f in owner.facts()} == {f.id for f in result.facts}
 
 
 def test_records_and_a_header_that_matches_no_class(make_app, fake):

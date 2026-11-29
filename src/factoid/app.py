@@ -331,8 +331,7 @@ class Factoid:
         with closing(checked):  # a failure here cancels the checks not yet started
             for fact in (f for group in checked for f in group):
                 run_step(fact, "link")
-                linked = {m.entity_id for m in fact.mentions if m.entity_id}
-                fact.mentions += [replace(m) for m in context if m.entity_id not in linked]
+                _add_context(fact, context)
                 if self._resolve(fact):
                     run_step(fact, "save")
                     saved.append(fact)
@@ -449,9 +448,11 @@ class Factoid:
                 replaces[fact.id] = old
         self.map(lambda f: run_step(f, "assess"), fresh)
         resolving = bool(getattr(type(document), "resolve_cells", False))
+        context = self._context_mentions(document)
         saved = []
         for fact in fresh:
             run_step(fact, "link")
+            _add_context(fact, context)
             if fact.id in replaces:
                 run_step(fact, "supersede", replaces[fact.id])
             elif resolving and not self._resolve(fact):
@@ -595,8 +596,13 @@ class Factoid:
             fact.scores["note"] = result.note
 
     def _confirm(self, existing: Fact, new: Fact) -> None:
-        """A duplicate confirms a stored fact: its quotes are added, which restarts the clock."""
+        """A duplicate confirms a stored fact: its quotes are added, which restarts the clock, and so are its
+        document's `context` mentions that the stored fact does not link yet."""
         self.store.add_quotes(existing.id, [vars(q) for q in new.quotes])
+        added = _add_context(existing, [m for m in new.mentions if m.role == "context"])
+        if added:
+            self.store.add_mentions([{**vars(m), "fact_id": existing.id} for m in added])
+            self._index_fact(existing)  # the index filters facts by entity, so search finds it under the new one
 
     # -- saving and loading ---------------------------------------------------------------------------------
 
@@ -1187,6 +1193,14 @@ def _store(setting: Any, root: Path, data: Path, *, in_memory: bool, data_dir_gi
 def _recast(fact: Fact, klass: type[Fact]) -> Fact:
     fact.__class__ = klass
     return fact
+
+
+def _add_context(fact: Fact, context: list[Mention]) -> list[Mention]:
+    """Give the fact each `context` mention whose entity it does not link yet, and return those."""
+    linked = {m.entity_id for m in fact.mentions if m.entity_id}
+    added = [replace(m) for m in context if m.entity_id not in linked]
+    fact.mentions += added
+    return added
 
 
 def _judge_questions(method: Any) -> dict[str, Any]:

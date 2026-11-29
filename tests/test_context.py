@@ -1,4 +1,4 @@
-from test_pipeline import Company, Contract, build
+from test_pipeline import Company, Contract, _answer, build
 
 from factoid import Fact, Mention
 
@@ -33,6 +33,21 @@ def test_each_fact_carries_what_its_document_is_about(make_app, fake):
         context = [m for m in Fact.get(fact.id).mentions if m.role == "context"]
         assert [(m.entity_id, m.method) for m in context] == [(account.id, "context")]
     assert {f.id for f in account.facts()} == {f.id for f in (*first.facts, *second.facts)}
+
+
+def test_a_duplicate_brings_its_documents_context_to_the_stored_fact(make_app, fake):
+    app = build(make_app, fake)
+    app.document_classes.append(CallNote)
+    _answer(fake, "duplicate", "pilot plan", "pilot plan")
+    text = "The rep agreed to send a pilot plan by 10 November 2026."
+    first = app.ingest_text(text, document_type=CallNote, uri="note-1.txt", metadata={
+        "signed_at": "2026-11-01T00:00:00Z", "account": "Brightwater Logistics", "crm_id": "001A"})
+    second = app.ingest_text(text, document_type=CallNote, uri="note-2.txt", metadata={
+        "signed_at": "2026-11-03T00:00:00Z", "account": "Lakeside Freight", "crm_id": "002B"})
+    assert second.facts == [] and second.duplicates == 1
+    lakeside = Company.get(app.store.entity_by_key("crm_id", "002B"))
+    assert [f.id for f in lakeside.facts()] == [first.facts[0].id]
+    assert [h.fact.id for h in app.search_facts("pilot plan", about=lakeside)] == [first.facts[0].id]
 
 
 def test_a_document_without_context_changes_nothing(make_app, fake):
