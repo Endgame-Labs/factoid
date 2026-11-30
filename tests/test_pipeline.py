@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from factoid import Entity, Fact, FactTrait, ProseDocument
+from factoid import Entity, Fact, FactTrait, ProseDocument, Skip
 
 
 class Company(Entity):
@@ -779,6 +779,35 @@ def test_retracting_a_fact_restores_what_it_superseded_ended_or_corrected(make_a
     assert old.id in {h.fact.id for h in Fact.search("liability cap")}
     assert any(e["type"] == "fact.restored" and new.id in e["data"] for e in app.store.events_for(old.id))
 
+
+def test_a_retracts_undo_runs_restore_and_its_hooks(make_app, fake, monkeypatch):
+    app = build(make_app, fake)
+    _answer(fake, "supersedes", "$2M", "$1M")
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    app.store.set_fields(old.id, valid_until="2027-03-01T00:00:00Z")
+    new = _cap(app, "Vega's liability to Orion is capped at $2M.", "2026-10-03T00:00:00Z", "b.txt").facts[0]
+    heard = []
+    monkeypatch.setattr(Fact, "after_restore", lambda self, reason="", result=None: heard.append(
+        (self.id, reason, self.status, self.valid_until.date().isoformat())), raising=False)
+    Fact.get(new.id).retract("b.txt was a draft")
+    assert heard == [(old.id, f"{new.id} was retracted", "current", "2027-03-01")]
+
+
+def test_a_before_restore_that_skips_keeps_the_fact_retired(make_app, fake, monkeypatch):
+    app = build(make_app, fake)
+    _answer(fake, "supersedes", "$2M", "$1M")
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    app.store.set_fields(old.id, valid_until="2027-03-01T00:00:00Z")
+    new = _cap(app, "Vega's liability to Orion is capped at $2M.", "2026-10-03T00:00:00Z", "b.txt").facts[0]
+    given = Fact.get(old.id).valid_until
+
+    def keep_retired(self, reason=""):
+        raise Skip
+
+    monkeypatch.setattr(Fact, "before_restore", keep_retired, raising=False)
+    Fact.get(new.id).retract("b.txt was a draft")
+    kept = Fact.get(old.id)
+    assert kept.status == "superseded" and kept.valid_until == given
 
 def test_retracting_a_superseded_fact_then_what_superseded_it_restores_the_first(make_app, fake):
     app = build(make_app, fake)

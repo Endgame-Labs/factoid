@@ -564,8 +564,9 @@ class Fact(Registered, ModelCalls):
                 app._undo_changes(self.id)
         self.status = "retracted"
 
-    def restore(self) -> None:
-        current().store.set_status(self.id, "current", "restored")
+    def restore(self, reason: str = "") -> None:
+        """Bring this fact back to `current`. A retract's undo calls it, with a reason that names the retracted fact."""
+        current().store.set_status(self.id, "current", "restored", **({"reason": reason} if reason else {}))
         self.status = "current"
 
     def _trait_hooks(self, name: str, other: Fact) -> None:
