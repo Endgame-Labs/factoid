@@ -2,21 +2,8 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
-## Unreleased
+## 0.1.34 (2026-11-30)
 
-- **Context reaches every fact a document gives.** `context_entities()` links every fact from a document to what the
-  document is about, but two kinds of fact missed the `context` link. Facts made from a structured document's cells
-  got none, and a fact that resolve merged into a stored one as a duplicate added only its quotes. Both now get the
-  links. A cell that is the same on a keyed re-import gets the document's context as it is now, and loses what the
-  document no longer gives, as a restated fact does, with a `fact.updated` event that exports pick up. The stored
-  fact is indexed again with the vector it has, so `entity.facts()` and `search_facts(about=...)` find it under each
-  confirming document's context. A cell of a `resolve_cells` class gets the links after resolve, so it is not
-  compared with every fact of the same context.
-- **A context entity with keys joins only an entity with no value for them.** A `context_entities()` mention whose
-  keys matched no entity was linked to any entity with the same name, so a second record called "Acme" took the first
-  one's facts. Now it joins an entity of that name only when that entity has no value for those keys, which then gets
-  them, and makes a new entity otherwise. A structured `Identity` cell follows the same rule. A mention with no keys is
-  still linked by exact name. A name in a document's facts links to that document's own context entity.
 - **A fact stands while any document states it.** Each document that states a fact is a witness, with its own quotes and
   `context` links. A document's new version takes off only its own quotes and links, and a fact is `replaced` only when
   no document quotes it. If its own document leaves, the witness Factoid read first owns it, with that document's date.
@@ -30,12 +17,31 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   is ingested again with `again=True`. Chunk search about an entity also finds a document that gave it as `context` to a
   fact it confirmed. Stores gain a `mentions.document_id` column on open, and the API and exports give it for each
   `context` mention. A retract brings back a fact from an older version of its document while another document still
-  states it.
+  states it. A cell that is the same on a keyed re-import loses the context its document no longer gives, as a
+  restated fact does, with a `fact.updated` event that exports pick up.
 - **A replaced fact says when.** A `fact.replaced` event records `replaced_at`. For a fact a new version changed, it
   is the `source_datetime` of the fact that replaced it: the version's date, or for a table's cell, its row's date. For
   a fact a new version dropped, it is the version's `source_datetime`, and for a withdrawal, the time of the
   withdrawal. Without a date, it is the time Factoid read the document. An app can show when a fact was replaced from
   the event alone.
+
+## 0.1.33 (2026-11-30)
+
+- **Context reaches every fact a document gives.** `context_entities()` links every fact from a document to what the
+  document is about, but two kinds of fact missed the `context` link. Facts made from a structured document's cells
+  got none, and a fact that resolve merged into a stored one as a duplicate added only its quotes. Both now get the
+  links, and so does a cell that is the same on a keyed re-import. The stored fact is indexed again with the vector it
+  has, so `entity.facts()` and `search_facts(about=...)` find it under each confirming document's context. A cell of
+  a `resolve_cells` class gets the links after resolve, so it is not compared with every fact of the same context.
+- **A context entity with keys joins only an entity with no value for them.** A `context_entities()` mention whose
+  keys matched no entity was linked to any entity with the same name, so a second record called "Acme" took the first
+  one's facts. Now it joins an entity of that name only when that entity has no value for those keys, which then gets
+  them, and makes a new entity otherwise. A structured `Identity` cell follows the same rule. A mention with no keys is
+  still linked by exact name. A name in a document's facts links to that document's own context entity.
+- **An unchanged cell keeps an old owner's context.** A mention does not record which document gave it, so a cell that
+  is the same on a keyed re-import under a new owner keeps the old owner's link and gains the new one.
+- **A restated prose fact loses a confirming note's context.** When a prose fact's own document is read again, the fact
+  loses the `context` links that confirming notes gave, as it already loses their quotes.
 
 ## 0.1.32 (2026-11-30)
 
