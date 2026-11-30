@@ -382,7 +382,8 @@ and overridden. Class attributes are inputs to the default method, not behavior 
 
 **Decided** (Kyle, 2026-11-15): **before and after hooks.** Every step has `before_<step>` and
 `after_<step>`. They do nothing in the base class, but they are always called. There are no separate lifecycle
-callbacks (`on_added` and the rest are gone).
+callbacks (`on_added` and the rest are gone). A retract's undo calls `restore` for each fact it brings back, so a
+project's override and its hooks hear it (decision 151).
 
 **Proposed.**
 
@@ -726,6 +727,35 @@ work and needs evals before any claim about its quality.
   contradicting facts in full and the ids of the rest. Set per search: `contradictions=3` (the default count is a
   proposal), `contradictions=0` for ids only, or `contradictions=False` to leave them out.
 
+**Decided** (Kyle, 2026-11-30; proposed by Dustin Larimer; decision 151): **a retract undoes what the fact did.**
+
+- A person retracts a fact with `fact.retract(reason)`, or by keeping the other side of a contradiction. If the fact
+  still stood (current or contradicted), each fact it superseded, ended, or corrected goes back to `current`, with the
+  end date it had before it was first superseded or ended, unless a fact that is not retracted still supersedes, ends,
+  or corrects it. This is the rule settling uses: a side goes back to `current` unless another open contradiction holds
+  it.
+- Only a fact that is still superseded, ended, or corrected comes back. A fact a person retracted stays retracted. A
+  `replaced` fact never comes back, and neither does a fact from an older version of its document, because the
+  document's newest version no longer states it.
+- A retracted fact that no longer stood restores nothing yet, because the fact that retired it holds the value now.
+  When that fact is retracted too, what both changed is undone, so the order of the retracts does not matter.
+- The retracted fact's open contradictions are settled, so each other side goes back to `current` unless another open
+  contradiction holds it.
+- A contradiction that a fact which retired the restored fact settled as new evidence, since it was last restored,
+  is open again when it comes back and the other side still stands. One that a person or other evidence settled
+  stays settled. So the order of two retracts does not matter here either.
+- The retract and its undo are one transaction, so a failure partway changes nothing.
+- The undo calls `restore(reason)` for each fact it brings back, after putting back its end date, so a project's
+  override and its hooks hear it (see "Before and after hooks"). A `before_restore` that raises `Skip` keeps that fact
+  retired.
+- The undo reads `previous_valid_until`, `fact.restored`, and `fact.settled` from the event log. The log is never
+  pruned, and section 10 already proposes undoing changes from it.
+- Not undone: facts that arrived while the restored fact was retired are not compared with it again, as with
+  `--keep both`. A fact that a `replaced` fact holds stays retired, because a `replaces` relation is not followed, so
+  retracting the new version's fact can leave nothing current. A fact retired before this version has no recorded end
+  date, so it keeps the end date the retracted fact gave it and can come back already past its end.
+- Whether a retract takes back the claim or only one source is left to a later PR.
+
 **Proposed: freshness weighting in search.**
 
 - From a fact's validity distribution (see "Time on a fact"), Factoid computes the probability the fact is still
@@ -824,7 +854,8 @@ assignment a provider cannot serve, before any call: TypeSafe serves `choose`; F
 **Decided** (Kyle, 2026-11-14).
 
 - **Current state is the truth.** The facts, entities, links, and traits tables say what is true now, and reads go to
-  them. Nothing is rebuilt from history.
+  them. Nothing is rebuilt from history. One exception (decision 151): a retract's undo reads a few events to
+  learn the end date a fact had and which contradictions were settled.
 - **The event log is for audit and provenance.** Every change also writes an event. Fact events are `added`,
   `superseded`, `ended`, `corrected`, `contradicted`, `retracted`,
   and `restored`. Entity events are `linked`, `merged`, and `split`. Each
@@ -836,6 +867,7 @@ assignment a provider cannot serve, before any call: TypeSafe serves `choose`; F
 **Proposed.**
 
 - An event stores the state it replaced, so a merge, split, or supersede can be undone by applying the reverse change.
+  `fact.superseded` and `fact.ended` store the end date they replaced (decision 151). The rest is not built.
 - Each fact records a fingerprint of the prompts, questions, floors, and settings that made it. A change makes the old
   facts stale, and `factoid rebuild --estimate` prices re-deriving them. The model is left out of the fingerprint.
 
@@ -1314,6 +1346,17 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
 - **A new key joins by name** (`join_by_name`) only the one entity of its class with that exact name and no value for
   the key. Limit: the key stays on that entity when the document that gave it changes or is withdrawn, as a key from
   an `Identity` column always has.
+- **A retract undoes what the fact did** (decision 151). When `Fact.retract` or `--keep` retracts a fact
+  that still stood, its open contradictions are settled with `how: retracted`, and each fact it superseded, ended, or
+  corrected that is still retired is restored, unless a fact that is not retracted still holds it there, or its
+  `revision` is older than its document's. A retracted fact among them has its own changes undone the same way. The
+  restored fact gets a `fact.restored` event that names the retracted fact. It gets back the `valid_until` that the
+  first `fact.superseded` or `fact.ended` event since it was last restored records as `previous_valid_until`. When
+  the event has no such key, it keeps the end date the retracted fact gave it, so it can come back already past its
+  end. A pair it was in that a `fact.settled` event since then says was settled by one of the facts that held it is
+  open again, with a `fact.contradicted` event on each side, if the other side still stands.
+  The retract and its undo run in one `store.tx()`. A SQLite transaction inside another is part of it, and Postgres
+  nests one as a savepoint.
 - **A passed deadline** (Open in "Time on a fact") is scored as one half in validity until it is decided.
 - **Extraction never drops a chunk silently.** An answer that is cut off or malformed is retried as two half chunks.
   Before this, about 1% of chunks were lost, and with them clauses such as a governing-law section.
@@ -1418,7 +1461,7 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   supersession 1 of 2. Details are in `examples/legal/README.md`.
 - **Default decision model** (decision 139): `typesafe/jev-1.14.0`, in `settings.py`, the `jev` preset, and the
   example apps.
-- **PyPI:** 0.1.31 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
+- **PyPI:** 0.1.32 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
 - **Landing page** (decisions 124, 126, 131, 136, and 141): Jinja templates in `site/` with one shared header, nav, and
   footer, served by Flask while you work and built to self-contained static pages (`site/app.py`). Hosted on GitHub
   Pages at https://endgame-labs.github.io/factoid/; `.github/workflows/pages.yml` builds and publishes it on every
@@ -1937,4 +1980,23 @@ All dates are 2026-11-13 unless noted.
      moved traits 7 times as often (107 against 14), mostly to off, with CUAD F1 unchanged (0.807 to 0.813, 0.837 to
      0.838). Telling the time questions to ignore the extra context made it worse, and one request has one state, so
      there is no cheaper fix. A separate finding: the reranker's scores depend on what else is in its batch.
+151. Decided (Kyle, 2026-11-30; proposed by Dustin Larimer 2026-11-29): a retract undoes what the fact did ("Resolving"). `Fact.retract` only set the status, and
+     nothing called `Fact.restore`. When a person retracted a fact that had superseded, ended, or corrected another, the
+     older fact stayed retired, so nothing current was left and a search found nothing. Keeping one side of a
+     contradiction retracts the other side the same way, and a side retracted directly left the other side
+     `contradicted` with no open pair. Now retracting a fact that still stood settles its open contradictions and
+     restores each fact it changed, unless a fact that is not retracted still holds it there, which is the rule settling
+     already uses. A holder that was itself superseded, ended, or corrected still counts, because the fact that retired
+     it holds the value too. A retracted fact's own changes are undone with the fact that retired it, so the order of
+     two retracts does not matter. A contradiction that a fact which retired the restored one settled as new evidence is
+     open again, since the evidence is gone, in either order. One a person settled stays settled. A fact from an older
+     version of its document stays retired, as a `replaced` one does. `supersede` and `end` record the `valid_until`
+     they overwrite, a first step toward section 10's proposal that an event stores the state it replaced. A fact
+     retired before this has no record and keeps the end date the retracted fact gave it, which can already be past. The
+     retract and its undo are one transaction. Limits: a fact that a `replaced` fact holds stays retired, since
+     `replaces` is not followed. Whether a retract takes back the claim or one source is left to a later PR. Kyle
+     decided two questions: the undo may read `previous_valid_until`, `fact.restored`, and `fact.settled` from the
+     event log, since the log is never pruned and section 10 already points that way. And it calls `restore`, which
+     gains an optional `reason`, so a project's override and hooks hear each fact that comes back; a `before_restore`
+     that raises `Skip` keeps that fact retired. No new column and no model calls.
 

@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Endgame-Labs/factoid/main/docs/art/factoid.dark.gif">
+    <img width="429" alt="A card-catalog drawer with three index cards rising out of it, each with a heading and lines of text." src="https://raw.githubusercontent.com/Endgame-Labs/factoid/main/docs/art/factoid.light.gif">
+  </picture>
+</p>
+
 # Factoid 📚
 
 [![Website](https://img.shields.io/badge/website-open.endgame.io%2Ffactoid-2563eb.svg)](https://open.endgame.io/factoid)
@@ -11,7 +18,7 @@
 **Website:** https://open.endgame.io/factoid, with an interactive
 [What is a fact?](https://endgame-labs.github.io/factoid/what-is-a-fact.html) page.
 
-> **Status: Version 0.1.31.** Factoid runs end to end, and five example apps publish their eval results. It covers
+> **Status: Version 0.1.32.** Factoid runs end to end, and five example apps publish their eval results. It covers
 > ingest, fact extraction with evals, entities, supersession and as-of search, settling contradictions, eval suites,
 > exports, an HTTP API, and an MCP server. [SPEC.md](https://github.com/Endgame-Labs/factoid/blob/main/SPEC.md) section 17 lists what is built.
 > [CHANGELOG.md](https://github.com/Endgame-Labs/factoid/blob/main/CHANGELOG.md) lists what changed in each version.
@@ -261,7 +268,9 @@ rows. Every pipeline step is a classmethod or an instance method on the class th
 | `Fact` | Reads, such as `search` | `validate`, `evaluate`, `repair`, `assess` (traits and time properties, in one request), `expiration`, `link`, `resolve`, and `save`; outcomes `supersede`, `end`, `correct`, `contradict`, `retract`, and `restore`. |
 | `Entity` | `identify(mention)`, `create`, and reads `find` and `where` | `claim`, `merge`, `split`, `retype`, `related`, and `facts`. |
 
-Every step has `before_<step>` and `after_<step>` hooks, which do nothing by default and are always called.
+Every step has `before_<step>` and `after_<step>` hooks. They do nothing by default, and Factoid calls them whenever
+it runs the step. One change runs no step, so no hooks hear it: the retract that keeping one side of a contradiction
+makes. A retract's undo does call `restore` for each fact it brings back.
 `before_<step>` can raise `factoid.Skip` to skip the step for that item; `after_<step>` gets the result and can return
 a replacement, or `None` to keep it. Overriding an outcome such as `supersede`, or defining `after_supersede`, is how a
 project reacts to a change. `factoid steps show CounselEmail` lists the steps and where each is defined.
@@ -635,6 +644,13 @@ factoid contradictions settle FACT_A FACT_B --keep FACT_A --reason "the signed c
 both facts get a `fact.settled` event with the reason and who settled it. An unsettled contradiction goes stale when its
 facts pass `valid_until`. It is listed as stale and is never settled automatically. The HTTP API and the MCP server can
 list and settle contradictions too.
+
+A retract takes back what the fact did. When `fact.retract(reason)` or `--keep` retracts a fact that still stood, each
+fact it superseded, ended, or corrected comes back, with the end date it had. A fact stays retired while a fact that
+is not retracted still supersedes, ends, or corrects it. A fact from an older version of its document stays retired
+too. The retracted fact's other open contradictions are settled. When a fact comes back, a contradiction that the fact
+which retired it settled as new evidence is open again, and both sides are `contradicted`. Retracting two facts of a
+chain gives the same result in either order.
 
 ### Classification
 
