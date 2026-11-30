@@ -382,9 +382,8 @@ and overridden. Class attributes are inputs to the default method, not behavior 
 
 **Decided** (Kyle, 2026-11-15): **before and after hooks.** Every step has `before_<step>` and
 `after_<step>`. They do nothing in the base class, but they are always called. There are no separate lifecycle
-callbacks (`on_added` and the rest are gone). One exception is proposed (decision 151): a retract's undo restores a
-fact through the store, so `restore`, a project's override of it, and its hooks do not run. **Question for Kyle:**
-`restore()` takes no reason. Should the undo call it anyway, so overrides and hooks hear it?
+callbacks (`on_added` and the rest are gone). A retract's undo calls `restore` for each fact it brings back, so a
+project's override and its hooks hear it (decision 151).
 
 **Proposed.**
 
@@ -728,7 +727,7 @@ work and needs evals before any claim about its quality.
   contradicting facts in full and the ids of the rest. Set per search: `contradictions=3` (the default count is a
   proposal), `contradictions=0` for ids only, or `contradictions=False` to leave them out.
 
-**Proposed** (Dustin Larimer, 2026-11-29; decision 151): **a retract undoes what the fact did.**
+**Decided** (Kyle, 2026-11-30; proposed by Dustin Larimer; decision 151): **a retract undoes what the fact did.**
 
 - A person retracts a fact with `fact.retract(reason)`, or by keeping the other side of a contradiction. If the fact
   still stood (current or contradicted), each fact it superseded, ended, or corrected goes back to `current`, with the
@@ -746,11 +745,11 @@ work and needs evals before any claim about its quality.
   is open again when it comes back and the other side still stands. One that a person or other evidence settled
   stays settled. So the order of two retracts does not matter here either.
 - The retract and its undo are one transaction, so a failure partway changes nothing.
-- The undo restores a fact through the store, so `restore`, its override, and its hooks do not run (see "Before and
-  after hooks").
-- The undo reads `previous_valid_until`, `fact.restored`, and `fact.settled` from the event log, which section 10
-  keeps for audit and provenance. **Question for Kyle:** may the undo read the log, or should the state it needs live
-  in the tables?
+- The undo calls `restore(reason)` for each fact it brings back, after putting back its end date, so a project's
+  override and its hooks hear it (see "Before and after hooks"). A `before_restore` that raises `Skip` keeps that fact
+  retired.
+- The undo reads `previous_valid_until`, `fact.restored`, and `fact.settled` from the event log. The log is never
+  pruned, and section 10 already proposes undoing changes from it.
 - Not undone: facts that arrived while the restored fact was retired are not compared with it again, as with
   `--keep both`. A fact that a `replaced` fact holds stays retired, because a `replaces` relation is not followed, so
   retracting the new version's fact can leave nothing current. A fact retired before this version has no recorded end
@@ -894,8 +893,8 @@ assignment a provider cannot serve, before any call: TypeSafe serves `choose`; F
 **Decided** (Kyle, 2026-11-14).
 
 - **Current state is the truth.** The facts, entities, links, and traits tables say what is true now, and reads go to
-  them. Nothing is rebuilt from history. One exception is proposed (decision 151): a retract's undo reads a few
-  events, and Kyle has an open question on it there.
+  them. Nothing is rebuilt from history. One exception (decision 151): a retract's undo reads a few events to
+  learn the end date a fact had and which contradictions were settled.
 - **The event log is for audit and provenance.** Every change also writes an event. Fact events are `added`,
   `superseded`, `ended`, `corrected`, `contradicted`, `retracted`,
   and `restored`. Entity events are `linked`, `merged`, and `split`. Each
@@ -1384,7 +1383,7 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   event each, and indexes the fact again with the vector it has, so search finds it under that entity (decision 117).
   A cell that is the same on a keyed re-import gets its document's context the same way, and loses the context the
   document no longer gives, as a restated fact does, with a `fact.updated` event.
-- **A retract undoes what the fact did** (decision 151, Proposed). When `Fact.retract` or `--keep` retracts a fact
+- **A retract undoes what the fact did** (decision 151). When `Fact.retract` or `--keep` retracts a fact
   that still stood, its open contradictions are settled with `how: retracted`, and each fact it superseded, ended, or
   corrected that is still retired is restored, unless a fact that is not retracted still holds it there, or its
   `revision` is older than its document's and no other document quotes it. A retracted fact among them has its own
@@ -2030,7 +2029,7 @@ All dates are 2026-11-13 unless noted.
      moved traits 7 times as often (107 against 14), mostly to off, with CUAD F1 unchanged (0.807 to 0.813, 0.837 to
      0.838). Telling the time questions to ignore the extra context made it worse, and one request has one state, so
      there is no cheaper fix. A separate finding: the reranker's scores depend on what else is in its batch.
-151. Proposed (2026-11-29): a retract undoes what the fact did ("Resolving"). `Fact.retract` only set the status, and
+151. Decided (Kyle, 2026-11-30; proposed by Dustin Larimer 2026-11-29): a retract undoes what the fact did ("Resolving"). `Fact.retract` only set the status, and
      nothing called `Fact.restore`. When a person retracted a fact that had superseded, ended, or corrected another, the
      older fact stayed retired, so nothing current was left and a search found nothing. Keeping one side of a
      contradiction retracts the other side the same way, and a side retracted directly left the other side
@@ -2044,10 +2043,11 @@ All dates are 2026-11-13 unless noted.
      they overwrite, a first step toward section 10's proposal that an event stores the state it replaced. A fact
      retired before this has no record and keeps the end date the retracted fact gave it, which can already be past. The
      retract and its undo are one transaction. Limits: a fact that a `replaced` fact holds stays retired, since
-     `replaces` is not followed. A retract takes back the claim, and taking back one source is `withdraw_document`
-     (decision 152). Two questions for Kyle: may the undo read `previous_valid_until`, `fact.restored`, and
-     `fact.settled` from the event log, which section 10 keeps for audit? And should it call `restore()`, which takes no
-     reason, so a project's override and hooks hear it? No new column and no model calls.
+     `replaces` is not followed. Whether a retract takes back the claim or one source is left to a later PR. Kyle
+     decided two questions: the undo may read `previous_valid_until`, `fact.restored`, and `fact.settled` from the
+     event log, since the log is never pruned and section 10 already points that way. And it calls `restore`, which
+     gains an optional `reason`, so a project's override and hooks hear each fact that comes back; a `before_restore`
+     that raises `Skip` keeps that fact retired. No new column and no model calls.
 152. Proposed (2026-11-29): a fact stands while any document states it ("Resolving"). A merged fact kept one
      `document_id`, and its life followed that document alone. When the owner's new version dropped the claim, the fact
      was `replaced` while another document still stated it. When a confirming document's new version dropped it, that
@@ -2061,10 +2061,13 @@ All dates are 2026-11-13 unless noted.
      pass has none of, so it is seldom asked. This reverses 0.1.30's choice that `distinct` still sees three facts from
      other documents while a document is revised. A fact that links no entity is compared in resolve with the stored
      facts most like it, since no entity narrows the search. `withdraw_document` takes a document back, and a fact it
-     alone stated is undone as decision 151 undoes a retracted one. One new column, `mentions.document_id`. The cost on
-     the fakes: five documents that repeat three claims take 31 model requests, against 19 before, one resolve request
-     per repeat, and keep 15 quotes, against 3. A fact that links no entity costs one resolve request once anything is
-     stored, so ten such facts that repeat nothing take 19 requests, against 10. Not yet measured on real models: how
-     many repeats now reach resolve and merge, how many resolve keeps as new facts, and how often a fact that links no
-     entity, now compared with stored facts about other things, supersedes or contradicts one of them.
+     alone stated is undone as decision 151 undoes a retracted one. A retract takes back the claim, and
+     `withdraw_document` takes back one source, which decision 151 left to a later PR. A fact from an older version of
+     its document comes back after a retract while another document still states it. One new column,
+     `mentions.document_id`. The cost on the fakes: five documents that repeat three claims take 31 model requests,
+     against 19 before, one resolve request per repeat, and keep 15 quotes, against 3. A fact that links no entity costs
+     one resolve request once anything is stored, so ten such facts that repeat nothing take 19 requests, against 10.
+     Not yet measured on real models: how many repeats now reach resolve and merge, how many resolve keeps as new facts,
+     and how often a fact that links no entity, now compared with stored facts about other things, supersedes or
+     contradicts one of them.
 

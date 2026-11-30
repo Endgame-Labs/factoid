@@ -262,8 +262,8 @@ rows. Every pipeline step is a classmethod or an instance method on the class th
 | `Entity` | `identify(mention)`, `create`, and reads `find` and `where` | `claim`, `merge`, `split`, `retype`, `related`, and `facts`. |
 
 Every step has `before_<step>` and `after_<step>` hooks. They do nothing by default, and Factoid calls them whenever
-it runs the step. These run no step, so no hooks hear them: the undo after a retract or a withdrawn document, and
-the retract that keeping one side of a contradiction makes.
+it runs the step. One change runs no step, so no hooks hear it: the retract that keeping one side of a contradiction
+makes. The undo after a retract or a withdrawn document does call `restore` for each fact it brings back.
 `before_<step>` can raise `factoid.Skip` to skip the step for that item; `after_<step>` gets the result and can return
 a replacement, or `None` to keep it. Overriding an outcome such as `supersede`, or defining `after_supersede`, is how a
 project reacts to a change. `factoid steps show CounselEmail` lists the steps and where each is defined.

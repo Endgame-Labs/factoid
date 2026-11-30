@@ -1272,10 +1272,17 @@ class Factoid:
             since = max((i for i, e in enumerate(events) if e["type"] == "fact.restored"), default=-1)
             first = next((json.loads(e["data"]) for e in events[since + 1:]
                           if e["type"] in ("fact.superseded", "fact.ended")), None)
-            # through the store, as `settle` does: an undo runs no project override or hook
-            self.store.set_status(older.id, "current", "restored", reason=f"{fact_id} was {status}")
-            if first is not None and "previous_valid_until" in first:  # not after a correction, or an older Factoid
-                self.store.set_fields(older.id, valid_until=first["previous_valid_until"])
+            # The end date goes back first, so `restore` and its hooks see the fact as it will stand.
+            given = older.valid_until
+            back = first is not None and "previous_valid_until" in first  # not after a correction, or an older Factoid
+            if back:
+                until = first["previous_valid_until"]
+                self.store.set_fields(older.id, valid_until=until)
+                older.valid_until = parse_datetime(until) if until else None
+            if run_step(older, "restore", reason=f"{fact_id} was {status}") is SKIPPED:
+                if back:  # a `before_restore` hook kept it retired, with the end date it had
+                    self.store.set_fields(older.id, valid_until=format_datetime(given) if given else None)
+                continue
             for d in (json.loads(e["data"]) for e in events[since + 1:] if e["type"] == "fact.settled"):
                 other = self.store.fact_row(d["other"]) if d.get("by") in holders else None
                 if other is not None and other["status"] in ("current", "contradicted"):
