@@ -143,6 +143,8 @@ class Factoid:
         self._duplicates: Counter[str] = Counter()
         self.skipped_evals: Counter[str] = Counter()  # fact evals that did not run, such as nli with no model, by note
         self._revising: dict[str, dict[str, str]] = {}  # by document: the old revision's standing fact ids by text
+        # By document being revised: standing facts its earlier version confirmed, with this version's confirmations.
+        self._witnessed: dict[str, dict[str, list[tuple[Fact, list[Mention]]]]] = {}
         self._pool = ThreadPoolExecutor(max_workers=max(1, settings.concurrency))
         use(self)
 
@@ -359,7 +361,7 @@ class Factoid:
             # the name in the document's own text is this entity, not another of the same name
             self.document_entities.setdefault(document.id, {})[" ".join(given.text.lower().split())] = entity_id
             out.append(Mention(text=given.text, kind=given.kind, role="context", entity_id=entity_id,
-                               method="context", confidence=1.0))
+                               method="context", confidence=1.0, document_id=document.id))
         return out
 
     def _resolve(self, fact: Fact, context: list[Mention]) -> bool:
@@ -369,19 +371,21 @@ class Factoid:
         outcome = [] if outcome is SKIPPED else outcome
         old = set(self._revising.get(fact.document_id or "", {}).values())
         if old:  # the document's earlier version: the decision model judges what it still states, and what changed
+            # An old fact that another document also states is not this document's to replace: its answer applies.
+            shared = self._quoted_elsewhere([o.id for _, o, _ in outcome if o.id in old], fact.document_id or "")
             replaced = []
             for answer, other, _ in outcome:
                 if other.id not in old:
                     continue
                 if answer == "duplicate" and not getattr(fact, "restated", False):
                     self._restate_by_judge(fact, other)
-                elif answer != "duplicate":
+                elif answer != "duplicate" and other.id not in shared:
                     replaced.append(other)
             for other in replaced:
                 self._revising[fact.document_id or ""] = {
                     t: i for t, i in self._revising.get(fact.document_id or "", {}).items() if i != other.id}
             fact.replaces = [o.id for o in replaced]
-            outcome = [o for o in outcome if o[1].id not in old]
+            outcome = [o for o in outcome if o[1].id not in old or (o[1].id in shared and o[0] != "duplicate")]
         duplicate = next((other for answer, other, _ in outcome if answer == "duplicate"), None)
         if duplicate is not None:
             self._confirm(duplicate, fact, context)
@@ -425,8 +429,8 @@ class Factoid:
     def save_cell_facts(self, document: Document, facts: list[Fact]) -> list[Fact]:
         """Save facts from structured cells. They come from the data, not a model, so they skip the fact evals, and
         resolve unless the class sets `resolve_cells`. A cell whose row key and column already have a current fact
-        keeps that fact when the text is the same, with the document's context added, and supersedes it by rule when
-        the value changed."""
+        keeps that fact when the text is the same, with the context of the document as it is now, and supersedes it by
+        rule when the value changed."""
         if not facts:
             return []
         classes = list(getattr(document, "fact_classes", None) or self.fact_classes)
@@ -451,7 +455,7 @@ class Factoid:
             old = stored.get((str(cell["key"]), str(cell["column"])))
             if old is not None and old.text == fact.text:
                 self._duplicates[fact.document_id] += 1
-                self._add_stored_context(old, context)
+                self._add_stored_context(old, context, replace=True)
                 continue
             fresh.append(fact)
             if old is not None:
@@ -606,15 +610,26 @@ class Factoid:
 
     def _confirm(self, existing: Fact, new: Fact, context: list[Mention]) -> None:
         """A duplicate confirms a stored fact: its quotes are added, which restarts the clock, and so is the context
-        of its document."""
+        of its document. A document being revised that confirmed the fact before swaps its quotes and context when it
+        finishes."""
+        again = self._witnessed.get(new.document_id or "", {})
+        if existing.id in again:
+            again[existing.id].append((new, context))
+            return
         self.store.add_quotes(existing.id, [vars(q) for q in new.quotes])
         self._add_stored_context(existing, context)
 
-    def _add_stored_context(self, fact: Fact, context: list[Mention]) -> None:
-        """Give a stored fact each `context` mention whose entity it does not link yet. The index filters facts by
-        entity, so the fact is indexed again, with the vector the index has for it."""
+    def _add_stored_context(self, fact: Fact, context: list[Mention], replace: bool = False) -> None:
+        """Give a stored fact each `context` mention whose entity it does not link yet, and with `replace` take off
+        the context its own document gave that `context` leaves out, as a restated fact loses it. The index filters
+        facts by entity, so the fact is indexed again, with the vector the index has for it."""
+        kept = {m.entity_id for m in context}
+        gone = [m for m in fact.mentions if replace and m.role == "context" and m.entity_id not in kept
+                and m.document_id in (None, fact.document_id)]
+        fact.mentions = [m for m in fact.mentions if m not in gone]
         added = _add_context(fact, context)
-        if added:
+        if added or gone:
+            self.store.drop_context(fact.id, fact.document_id, sorted({m.entity_id for m in gone}))
             self.store.add_mentions([{**vars(m), "fact_id": fact.id} for m in added])
             fact.vector = getattr(fact, "vector", None) or self.index.vectors(self.ns("facts"), [fact.id]).get(fact.id)
             self._index_fact(fact)
@@ -651,9 +666,13 @@ class Factoid:
         quotes = [vars(q) for q in fact.quotes]
         mentions = [{k: v for k, v in vars(m).items() if k != "keys"} for m in fact.mentions]
         self.store.save_fact(row, quotes, mentions)
+        stored = self.load_fact(fact.id) if "restated" in row else None
+        if stored is not None:  # a restated fact keeps other documents' quotes and context
+            fact.quotes, fact.mentions = stored.quotes, stored.mentions
         self._index_fact(fact)
         for old_id in getattr(fact, "replaces", []):
-            self.store.replace_fact(old_id, fact.id, "changed in a new version of its document")
+            self.store.replace_fact(old_id, fact.id, "changed in a new version of its document",
+                                    _fmt(fact.source_datetime or now()))
         fact.replaces = []
 
     #: How alike (cosine) a re-extracted fact and an old one must be for the new one to take the old id.
@@ -712,21 +731,89 @@ class Factoid:
 
     def begin_revision(self, document: Document) -> None:
         """Before a stored document is ingested again: keep its text as a revision, and note the facts that stand on
-        it. They stay current while the new version is read; `finish_revision` replaces those it no longer states."""
+        it and the facts it confirmed, whatever their status. They stay as they are while the new version is read, and
+        `finish_revision` settles what the new version no longer states."""
         if document.id in self._revising or getattr(type(document), "key", None) is not None:
             return  # begun already, or a keyed table, whose rows update in place
         standing = self.store.standing_facts(document.id)
         if self.store.archive_revision(document.id) or standing:
             self._revising[document.id] = standing
+            confirmed = [r["id"] for r in self.store.facts_quoting(document.id) if r["document_id"] != document.id]
+            self._witnessed[document.id] = {fact_id: [] for fact_id in confirmed}
 
     def retire_document_facts(self, document: Document) -> None:
         """Kept for document classes written before revisions; same as `begin_revision`."""
         self.begin_revision(document)
 
     def finish_revision(self, document: Document) -> None:
-        """After the new version's facts are saved: an old fact that nothing restated or replaced is replaced."""
-        for fact_id in self._revising.pop(document.id, {}).values():
-            self.store.replace_fact(fact_id, None, "not in the new version of its document")
+        """After the new version's facts are saved. An old fact that nothing restated or replaced is replaced, unless
+        another document states it: then only this document's quotes and context leave it. A fact the earlier version
+        confirmed loses that version's quotes and context, and gets this version's if it confirmed the fact again."""
+        reason, at = "not in the new version of its document", _fmt(document.dated() or now())
+        old = list(self._revising.pop(document.id, {}).values())
+        shared = self._quoted_elsewhere(old, document.id)
+        for fact_id in old:  # another document may drop it at the same time, so what the withdrawal leaves decides
+            if fact_id not in shared or not self._withdraw(fact_id, document.id, reason):
+                self.store.replace_fact(fact_id, None, reason, at)
+        for fact_id, confirmations in self._witnessed.pop(document.id, {}).items():
+            if self._confirms_as_before(fact_id, document.id, confirmations):
+                continue
+            left = self._withdraw(fact_id, document.id, "replaced by a new version of the document")
+            if not left and not confirmations:
+                self.store.replace_fact(fact_id, None, reason, at)
+            fact = self.load_fact(fact_id)
+            for new, context in confirmations:
+                self._confirm(fact, new, context)
+
+    def _confirms_as_before(self, fact_id: str, document_id: str,
+                            confirmations: list[tuple[Fact, list[Mention]]]) -> bool:
+        """A new version that confirms a fact with the same quotes and context as before changes nothing."""
+        quotes = {(q["passage_n"], q["start"], q["end"], q["text_hash"]) for q in self.store.quotes(fact_id)
+                  if q["document_id"] == document_id}
+        again = {(q.passage_n, q.start, q.end, text_hash(q.text) if q.text else q.text_hash)
+                 for new, _ in confirmations for q in new.quotes}
+        mentions = self.store.mentions(fact_id)
+        own = {m["entity_id"] for m in mentions if m["document_id"] is None}  # what `_add_context` would not add
+        linked = {m["entity_id"] for m in mentions if m["document_id"] == document_id}
+        given = {m.entity_id for _, context in confirmations for m in context} - own
+        return bool(confirmations) and quotes == again and linked == given
+
+    @activates
+    def withdraw_document(self, document_id: str, reason: str = "") -> list[str]:
+        """Take a document back. Its quotes and `context` mentions leave every fact, and a fact it owned passes to
+        the other document that quotes it that Factoid read first. A fact that no other document quotes is replaced,
+        unless a person retracted it, so it does not come back when what retired it is retracted. What a fact that
+        stood superseded, ended, or corrected is restored, as when a fact is retracted, and so is what a replaced fact
+        did once its last quote leaves. Its chunks leave the store and the index, so chunk search no longer finds them.
+        Returns the ids of the facts it replaced. The document stays stored: ingest it with `again=True` to read it
+        again, which makes new facts for what only it stated."""
+        if self.store.document_row(document_id) is None:
+            raise LookupError(f"no document {document_id} is stored; `factoid read FACT_ID` shows a fact's document")
+        reason = reason or "its document was withdrawn"
+        replaced = []
+        for row in self.store.facts_quoting(document_id):
+            if self._withdraw(row["id"], document_id, reason):
+                continue
+            status = self.store.fact_row(row["id"])["status"]  # an earlier fact's undo may have restored it
+            if status not in ("retracted", "replaced"):  # no document states it now
+                self.store.replace_fact(row["id"], None, reason, _fmt(now()))
+                replaced.append(row["id"])
+            if status in ("current", "contradicted", "replaced"):  # what it did while it stood
+                self._undo_changes(row["id"])
+        self.index.delete(self.ns("chunks"), self.store.delete_chunks(document_id))
+        return replaced
+
+    def _withdraw(self, fact_id: str, document_id: str, reason: str) -> list[str]:
+        """Take one document's quotes and context off a fact, and index it again. Returns the documents left."""
+        left = self.store.withdraw(fact_id, document_id, reason)
+        fact = self.load_fact(fact_id)
+        fact.vector = self.index.vectors(self.ns("facts"), [fact_id]).get(fact_id)
+        self._index_fact(fact)
+        return left
+
+    def _quoted_elsewhere(self, fact_ids: list[str], document_id: str) -> set[str]:
+        """Those of the facts that a document other than this one quotes."""
+        return {q["fact_id"] for q in self.store.quotes_of(fact_ids) if q["document_id"] != document_id}
 
     def _index_fact(self, fact: Fact) -> None:
         vector = getattr(fact, "vector", None) or self.client.embed([fact.text])[0]
@@ -753,8 +840,8 @@ class Factoid:
             quotes=[Quote(r["document_id"], r["passage_n"], r["start"], r["end"], r["text"] or None, r["speaker"],
                           r["said_at"], r["section"], json.loads(r["attrs"]) if r["attrs"] else {}, r["text_hash"])
                     for r in self.store.quotes(fact_id)],
-            mentions=[Mention(r["text"], r["kind"], r["role"], r["entity_id"], r["method"], r["confidence"])
-                      for r in self.store.mentions(fact_id)],
+            mentions=[Mention(r["text"], r["kind"], r["role"], r["entity_id"], r["method"], r["confidence"],
+                              document_id=r["document_id"]) for r in self.store.mentions(fact_id)],
         )
         return fact
 
@@ -956,10 +1043,10 @@ class Factoid:
     # -- reads ----------------------------------------------------------------------------------------------
 
     def _similar_facts(self, fact: Fact, vector: list[float], limit: int) -> list[Fact]:
-        # A revision restates its document's old facts, and resolve judges those, so the distinct check must not.
+        # Only the fact's own document's facts: resolve judges a fact against other documents' facts, so a
+        # restatement confirms the fact it repeats. A revision's old facts are left to resolve too.
         revising = set(self._revising.get(fact.document_id or "", {}).values())
-        # Ask for enough neighbours that skipping those old facts still leaves `limit` from elsewhere.
-        hits = self.index.hybrid(self.ns("facts"), fact.text, vector, limit + len(revising))
+        hits = self.index.hybrid(self.ns("facts"), fact.text, vector, limit, filters={"document_id": fact.document_id})
         out = []
         for fact_id, _ in hits:
             other = None if fact_id in revising else self.load_fact(fact_id)
@@ -971,12 +1058,12 @@ class Factoid:
 
     @activates
     def related_facts(self, fact: Fact, limit: int = 5) -> list[Fact]:
-        """Stored current facts that share an entity with `fact`, most similar first."""
+        """Stored current facts that share an entity with `fact`, most similar first. For a fact that links no
+        entity, the most similar stored facts."""
         entity_ids = sorted({m.entity_id for m in fact.mentions if m.entity_id})
-        if not entity_ids:
-            return []
         vector = getattr(fact, "vector", None)
-        hits = self.index.hybrid(self.ns("facts"), fact.text, vector, limit * 3, filters={"entity_ids": entity_ids})
+        hits = self.index.hybrid(self.ns("facts"), fact.text, vector, limit * 3,
+                                 filters={"entity_ids": entity_ids} if entity_ids else None)
         out = []
         same_document = 0
         for fact_id, _ in hits:
@@ -1155,25 +1242,31 @@ class Factoid:
                 self._undo_changes(dropped)
 
     def _undo_changes(self, fact_id: str, seen: frozenset[str] = frozenset()) -> None:
-        """Undo what a fact changed while it stood, now that it is retracted. Its open contradictions are settled. Each
-        fact it superseded, ended, or corrected is restored, with the end date it had before, unless a fact that is not
-        retracted still supersedes, ends, or corrects it. A retracted fact among them has its own changes undone too. A
-        fact from an older version of its document, and a `replaces` relation, are left alone. Call it only on a
-        retracted fact."""
-        self._settle_pairs(fact_id, how="retracted")
+        """Undo what a fact changed while it stood, now that it is retracted or no document quotes it. Its open
+        contradictions are settled. Each fact it superseded, ended, or corrected is restored, with the end date it had
+        before, unless a fact that is not retracted and that a document quotes still supersedes, ends, or corrects it.
+        One that is retracted, or replaced with no quote left, has its own changes undone too. A fact from an older
+        version of its document, and a `replaces` relation, are left alone. Call it only on a fact that is retracted
+        or that no document quotes."""
+        status = self.store.fact_row(fact_id)["status"]
+        self._settle_pairs(fact_id, how=status)
         seen |= {fact_id}
         changed = ("supersedes", "ends", "corrects")
         for r in self.store.relations(fact_id):
             older = self.load_fact(r["other_id"]) if r["fact_id"] == fact_id and r["relation"] in changed else None
-            if older is not None and older.status == "retracted" and older.id not in seen:
+            gone = older is not None and (older.status == "retracted" or
+                                          (older.status == "replaced" and not older.quotes))
+            if gone and older.id not in seen:
                 self._undo_changes(older.id, seen)
             if older is None or older.status not in ("superseded", "ended", "corrected"):
                 continue
-            if (self.store.fact_row(older.id)["revision"] or 0) < self.store.revision_count(older.document_id):
-                continue  # its document's newer version does not state it, as for a `replaced` fact
+            if (self.store.fact_row(older.id)["revision"] or 0) < self.store.revision_count(older.document_id) \
+                    and not self._quoted_elsewhere([older.id], older.document_id):
+                continue  # no document states it now, as for a `replaced` fact
             holders = [h["fact_id"] for h in self.store.relations(older.id)
                        if h["other_id"] == older.id and h["relation"] in changed]
-            if any(h["status"] != "retracted" for h in self.store.fact_rows(holders)):
+            quoted = {q["fact_id"] for q in self.store.quotes_of(holders)}
+            if any(h["status"] != "retracted" and h["id"] in quoted for h in self.store.fact_rows(holders)):
                 continue
             events = self.store.events_for(older.id)
             since = max((i for i, e in enumerate(events) if e["type"] == "fact.restored"), default=-1)
@@ -1186,7 +1279,7 @@ class Factoid:
                 until = first["previous_valid_until"]
                 self.store.set_fields(older.id, valid_until=until)
                 older.valid_until = parse_datetime(until) if until else None
-            if run_step(older, "restore", reason=f"{fact_id} was retracted") is SKIPPED:
+            if run_step(older, "restore", reason=f"{fact_id} was {status}") is SKIPPED:
                 if back:  # a `before_restore` hook kept it retired, with the end date it had
                     self.store.set_fields(older.id, valid_until=format_datetime(given) if given else None)
                 continue
@@ -1258,8 +1351,10 @@ def _recast(fact: Fact, klass: type[Fact]) -> Fact:
 
 
 def _add_context(fact: Fact, context: list[Mention]) -> list[Mention]:
-    """Give the fact each `context` mention whose entity it does not link yet, and return those."""
-    linked = {m.entity_id for m in fact.mentions if m.entity_id}
+    """Give the fact each `context` mention whose entity it does not link yet, and return those. Another document's
+    context does not count, since it leaves with that document."""
+    given = {m.document_id for m in context}
+    linked = {m.entity_id for m in fact.mentions if m.entity_id and (m.document_id is None or m.document_id in given)}
     added = [replace(m) for m in context if m.entity_id not in linked]
     fact.mentions += added
     return added

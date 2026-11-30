@@ -71,6 +71,7 @@ class Mention:
     confidence: float | None = None
     keys: dict[str, str] = field(default_factory=dict)
     aliases: list[str] = field(default_factory=list)  # other names the source uses for the same thing
+    document_id: str | None = None  # the document that gave a `context` mention; other mentions are the claim's own
 
 
 RESOLVE_ANSWERS: dict[str, str] = {
@@ -565,7 +566,8 @@ class Fact(Registered, ModelCalls):
         self.status = "retracted"
 
     def restore(self, reason: str = "") -> None:
-        """Bring this fact back to `current`. A retract's undo calls it, with a reason that names the retracted fact."""
+        """Bring this fact back to `current`. The undo of a retract or a withdrawal calls it, with a reason that names
+        the fact that was retracted, or replaced when no document quotes it any more."""
         current().store.set_status(self.id, "current", "restored", **({"reason": reason} if reason else {}))
         self.status = "current"
 

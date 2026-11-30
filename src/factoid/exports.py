@@ -123,7 +123,8 @@ def _fact_rows(store: Any, ids: list[str]) -> list[dict[str, Any]]:
         mentions: dict[str, list[dict[str, Any]]] = {}
         for m in store.mentions_of(part):
             mentions.setdefault(m["fact_id"], []).append(
-                {"entity_id": m["entity_id"], "role": m["role"], "text": m["text"], "kind": m["kind"]})
+                {"entity_id": m["entity_id"], "role": m["role"], "text": m["text"], "kind": m["kind"],
+                 "document_id": m["document_id"]})
         quotes: dict[str, list[dict[str, Any]]] = {}
         for q in store.quotes_of(part):
             quotes.setdefault(q["fact_id"], []).append(
@@ -294,7 +295,8 @@ def _schema(pa: Any, table: str, vectors: bool) -> Any:
     ts = pa.timestamp("us", tz="UTC")
     text = pa.string()
     if table == "facts":
-        mention = pa.struct([("entity_id", text), ("role", text), ("text", text), ("kind", text)])
+        mention = pa.struct([("entity_id", text), ("role", text), ("text", text), ("kind", text),
+                             ("document_id", text)])
         quote = pa.struct([("document_id", text), ("passage", pa.int64()), ("section", text), ("text", text)])
         fields = [("id", text), ("class", text), ("text", text), ("status", text), ("document_id", text),
                   ("chunk_id", text), ("traits", pa.list_(text)), ("trait_scores", text), ("valid_from", ts),

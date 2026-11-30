@@ -18,7 +18,7 @@
 **Website:** https://open.endgame.io/factoid, with an interactive
 [What is a fact?](https://endgame-labs.github.io/factoid/what-is-a-fact.html) page.
 
-> **Status: Version 0.1.33.** Factoid runs end to end, and five example apps publish their eval results. It covers
+> **Status: Version 0.1.34.** Factoid runs end to end, and five example apps publish their eval results. It covers
 > ingest, fact extraction with evals, entities, supersession and as-of search, settling contradictions, eval suites,
 > exports, an HTTP API, and an MCP server. [SPEC.md](https://github.com/Endgame-Labs/factoid/blob/main/SPEC.md) section 17 lists what is built.
 > [CHANGELOG.md](https://github.com/Endgame-Labs/factoid/blob/main/CHANGELOG.md) lists what changed in each version.
@@ -270,7 +270,7 @@ rows. Every pipeline step is a classmethod or an instance method on the class th
 
 Every step has `before_<step>` and `after_<step>` hooks. They do nothing by default, and Factoid calls them whenever
 it runs the step. One change runs no step, so no hooks hear it: the retract that keeping one side of a contradiction
-makes. A retract's undo does call `restore` for each fact it brings back.
+makes. The undo after a retract or a withdrawn document does call `restore` for each fact it brings back.
 `before_<step>` can raise `factoid.Skip` to skip the step for that item; `after_<step>` gets the result and can return
 a replacement, or `None` to keep it. Overriding an outcome such as `supersede`, or defining `after_supersede`, is how a
 project reacts to a change. `factoid steps show CounselEmail` lists the steps and where each is defined.
@@ -648,9 +648,18 @@ list and settle contradictions too.
 A retract takes back what the fact did. When `fact.retract(reason)` or `--keep` retracts a fact that still stood, each
 fact it superseded, ended, or corrected comes back, with the end date it had. A fact stays retired while a fact that
 is not retracted still supersedes, ends, or corrects it. A fact from an older version of its document stays retired
-too. The retracted fact's other open contradictions are settled. When a fact comes back, a contradiction that the fact
-which retired it settled as new evidence is open again, and both sides are `contradicted`. Retracting two facts of a
-chain gives the same result in either order.
+too, unless another document still states it. The retracted fact's other open contradictions are settled. When a fact
+comes back, a contradiction that the fact which retired it settled as new evidence is open again, and both sides are
+`contradicted`. Retracting two facts of a chain gives the same result in either order.
+
+A fact stands while any document states it. Each document that confirms a fact adds its quotes and its `context`
+links, and they leave with that document. When a document's new version no longer states a fact, only its own quotes
+and links come off, and the fact is `replaced` once no document quotes it. To take a document back, call
+`app.withdraw_document(document_id, reason="...")`. Its quotes and links leave every fact, and a fact only it stated is
+`replaced` and undone like a retracted one. A fact it owned passes to the other document Factoid read first, with that
+document's date. Its chunks leave chunk search until you ingest it again with `again=True`. Ingesting it again reads
+it as new, so a claim only it stated comes back as a new fact with a new id. A retract still says the claim is false,
+whichever documents state it.
 
 ### Classification
 
@@ -699,7 +708,7 @@ first failure, so the cheap fact eval goes first.
 | Fact eval | Responsibility |
 | --- | --- |
 | `nli` | Small entailment model that checks that the cited passage entails the sentence (planned: no NLI model is wired up yet, so it is skipped, and `factoid eval` says so). |
-| `decision_floors` | Six yes-or-no questions in one decision-model call. Each probability has a floor; all six must pass. |
+| `decision_floors` | Six yes-or-no questions in one decision-model call, or five when `distinct` has nothing to compare. Each probability has a floor; all must pass. |
 
 Each `decision_floors` answer is a probability that must clear the floor for that question:
 
@@ -709,7 +718,8 @@ Each `decision_floors` answer is a probability that must clear the floor for tha
   dates.
 - `atomic`: The sentence states one claim.
 - `useful`: The fact is worth keeping.
-- `distinct`: No stored fact already states the same claim.
+- `distinct`: No fact the same document saved earlier already states the same claim. A document's facts are checked
+  before any is saved, so this is seldom asked. A repeat goes on to resolve, where it confirms the stored fact.
 
 The floors are starting values set from eval runs, and calibration from labeled data is planned. A candidate that fails
 only checks a rewording or a split can fix (`self_contained`, `atomic`, and `attribution`) gets one repair, and Factoid

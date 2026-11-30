@@ -7,6 +7,7 @@ import threading
 import pytest
 
 from factoid import Entity, Fact, FactTrait, ProseDocument, Skip
+from factoid.dates import format_datetime, now
 
 
 class Company(Entity):
@@ -742,6 +743,21 @@ def test_a_duplicate_confirms_the_stored_fact(make_app, fake):
     assert app.stats()["facts"] == {"current": 1}
 
 
+def test_a_restatement_from_another_document_confirms_the_stored_fact(make_app, fake):
+    from factoid.fact_evals import QUESTIONS
+
+    app = build(make_app, fake)
+    _answer(fake, "duplicate", "$1M", "$1M")
+    inner = fake.noul
+    fake.noul = lambda q, s: (0.02 if q is QUESTIONS["distinct"] and s["fact"] in
+                              {f["text"] for f in s["similar_stored_facts"]} else inner(q, s))
+    first = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    second = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-06-01T00:00:00Z", "b.txt")
+    assert (second.facts, second.rejected, second.duplicates) == ([], [], 1)
+    assert {q["document_id"] for q in app.store.quotes(first.id)} == {first.document_id, second.document.id}
+    assert not any("distinct" in questions for _, questions in fake.asked)  # it had nothing to compare
+
+
 def test_a_correction_was_never_true(make_app, fake):
     app = build(make_app, fake)
     _answer(fake, "corrects", "$2M", "$1M")
@@ -843,14 +859,21 @@ def test_retracting_the_newest_of_three_restores_only_the_one_before_it(make_app
     assert [Fact.get(f.id).status for f in (one, two, three)] == ["superseded", "current", "retracted"]
 
 
-def test_a_fact_an_older_version_of_its_document_stated_stays_retired(make_app, fake):
+@pytest.mark.parametrize("confirmed", [False, True])  # whether c.txt states the $1M cap too
+def test_a_fact_an_older_version_stated_comes_back_only_while_another_document_states_it(make_app, fake, confirmed):
     app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
     _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt")
+    if confirmed:
+        inner = fake.choice
+        _answer(fake, "duplicate", "$1M", "$1M")
+        _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-04-01T00:00:00Z", "c.txt")
+        fake.choice = inner
     raised = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
     _answer(fake, "unrelated", "-", "-")
     _cap(app, "Vega's liability to Orion is capped at $1.5M.", "2025-03-01T00:00:00Z", "a.txt")  # a.txt's new version
     Fact.get(raised.id).retract("b.txt was a draft")
-    assert sorted(f.text for f in Fact.all(status="current")) == ["Vega's liability to Orion is capped at $1.5M."]
+    assert sorted(f.text for f in Fact.all(status="current")) == [
+        "Vega's liability to Orion is capped at $1.5M.", *(["Vega's liability to Orion is capped at $1M."] * confirmed)]
 
 
 @pytest.mark.parametrize("how", ["retract", "keep"])
@@ -935,6 +958,100 @@ def test_a_superseded_fact_still_holds_what_it_superseded(make_app, fake):
     four = _cap(app, "Vega's liability to Orion is capped at $4M.", "2025-09-01T00:00:00Z", "d.txt").facts[0]
     Fact.get(two.id).retract("b.txt was a draft")
     assert [Fact.get(f.id).status for f in (old, three, four)] == ["superseded", "superseded", "current"]
+
+
+def test_withdrawing_a_document_takes_back_what_only_it_stated(make_app, fake):
+    app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    draft = _cap(app, "Vega's liability to Orion is capped at $2M.\n\nVega will deliver monthly to Orion.",
+                 "2025-06-01T00:00:00Z", "b.txt")
+    raised, monthly = draft.facts
+    _answer(fake, "contradicts", "never", "$2M")
+    never = _cap(app, "Vega's liability to Orion was never capped at $2M.", "2025-06-15T00:00:00Z", "d.txt").facts[0]
+    _answer(fake, "duplicate", "monthly", "monthly")
+    memo = _cap(app, "Vega will deliver monthly to Orion.", "2025-07-01T00:00:00Z", "c.txt")
+    assert memo.duplicates == 1
+    before = format_datetime(now())
+    assert app.withdraw_document(draft.document.id, reason="b.txt was a draft") == [raised.id]
+    replaced = next(json.loads(e["data"]) for e in app.store.events_for(raised.id) if e["type"] == "fact.replaced")
+    assert replaced["replaced_at"] >= before  # the withdrawal's time, not the document's date
+    assert [Fact.get(f.id).status for f in (old, raised, monthly, never)] == \
+        ["current", "replaced", "current", "current"]
+    undone = [json.loads(e["data"]) for f in (never, old) for e in app.store.events_for(f.id)
+              if e["type"] in ("fact.settled", "fact.restored")]  # what took it back was not a person's retract
+    assert [e.get("how", e.get("reason")) for e in undone] == ["replaced", f"{raised.id} was replaced"]
+    monthly = Fact.get(monthly.id)
+    assert monthly.document_id == memo.document.id and {q.document_id for q in monthly.quotes} == {memo.document.id}
+    assert monthly.source_datetime.date().isoformat() == monthly.valid_from.date().isoformat() == "2025-07-01"
+    assert Fact.get(raised.id).quotes == [] and Fact.get(old.id).valid_until is None
+    with pytest.raises(LookupError, match="no document doc_nope"):
+        app.withdraw_document("doc_nope")
+
+
+def test_withdrawing_a_document_undoes_a_claim_its_new_version_dropped(make_app, fake):
+    app = build(make_app, fake)
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    raised = _cap(app, "Vega's liability to Orion is capped at $2M.\n\nVega will deliver monthly to Orion.",
+                  "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    _cap(app, "Vega will deliver monthly to Orion.", "2025-06-01T00:00:00Z", "b.txt")  # the new version drops $2M
+    assert [Fact.get(f.id).status for f in (old, raised)] == ["superseded", "replaced"]
+    assert raised.id not in app.withdraw_document(raised.document_id)  # the new version replaced it already
+    assert Fact.get(old.id).status == "current"
+
+
+def test_a_withdrawn_documents_chunks_leave_chunk_search_until_it_is_read_again(make_app, fake):
+    from factoid.document import Raw
+
+    app = build(make_app, fake)
+    text = "Vega will deliver monthly to Orion."
+    result = _cap(app, text, "2025-03-01T00:00:00Z", "a.txt")
+    other = _cap(app, "Vega will deliver weekly to Orion.", "2025-03-01T00:00:00Z", "b.txt").document.id
+    vega = Company.get(result.facts[0].mentions[0].entity_id)
+    app.withdraw_document(result.document.id)
+    assert [h["document_id"] for h in app.search_chunks(text, top_k=1)] == [other]
+    again = app.ingest(Raw(text, {"signed_at": "2025-03-01T00:00:00Z"}, uri="a.txt"), document_type=Contract,
+                       again=True)
+    assert [h["document_id"] for h in app.search_chunks(text, about=vega, top_k=1)] == [result.document.id]
+    Fact.get(again.facts[0].id).retract("a.txt was a draft")  # its passage still names Vega
+    assert {h["document_id"] for h in app.search_chunks(text, about=vega)} == {result.document.id, other}
+
+
+def test_a_fact_no_document_states_no_longer_holds_what_it_changed(make_app, fake):
+    app = build(make_app, fake)
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    two = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-06-01T00:00:00Z", "c.txt").facts[0]
+    Fact.get(three.id).supersede(Fact.get(old.id))  # as when two documents are read at once, while $1M stood
+    app.withdraw_document(three.document_id)
+    assert Fact.get(old.id).status == "superseded"
+    Fact.get(two.id).retract("b.txt was a draft")
+    assert Fact.get(old.id).status == "current"
+
+
+@pytest.mark.parametrize("newer_first", [True, False])
+def test_withdrawing_a_document_restores_what_its_facts_retired_in_either_order(make_app, fake, newer_first):
+    app = build(make_app, fake)
+    _answer(fake, "unrelated", "-", "-")  # the facts retire each other by hand below
+    caps = [f"Vega's liability to Orion is capped at {cap}." for cap in ("$1M", "$2M", "$3M")]
+    old = _cap(app, caps[0], "2025-01-01T00:00:00Z", "e.txt").facts[0]
+    both = _cap(app, "\n\n".join(caps[:0:-1] if newer_first else caps[1:]), "2025-03-01T00:00:00Z", "w.txt")
+    two, three = sorted(both.facts, key=lambda f: f.text)
+    Fact.get(two.id).supersede(Fact.get(old.id))
+    Fact.get(three.id).supersede(Fact.get(two.id))
+    app.withdraw_document(both.document.id)
+    assert [Fact.get(f.id).status for f in (old, two, three)] == ["current", "replaced", "replaced"]
+
+
+def test_an_undo_passes_through_a_fact_no_document_states(make_app, fake):
+    app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    two = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    _answer(fake, "supersedes", "$3M", "$2M")
+    three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-09-01T00:00:00Z", "c.txt").facts[0]
+    app.withdraw_document(two.document_id)
+    assert Fact.get(old.id).status == "superseded"  # what a retired fact did stays until what retired it goes
+    Fact.get(three.id).retract("c.txt was a draft")
+    assert [Fact.get(f.id).status for f in (old, two, three)] == ["current", "replaced", "retracted"]
 
 
 def test_a_later_restatement_does_not_supersede(make_app, fake):

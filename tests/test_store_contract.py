@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import threading
 import uuid
 from collections.abc import Callable, Iterator
@@ -190,6 +191,58 @@ def test_facts_save_with_quotes_mentions_and_events(store):
     assert [m["entity_id"] for m in store.mentions_of(["f1", "nope"])] == ["e1"]
 
 
+def test_a_documents_quotes_and_context_belong_to_it(store):
+    _doc(store)
+    _doc(store, "doc_2")
+    _entity(store, "e1", "Vega")
+    _entity(store, "e2", "Lyra")
+    _fact(store, "f1", "Vega pays Orion.", entities=["e1"])
+    witness = {"document_id": "doc_2", "passage_n": 1, "start": 17, "end": 29, "text": "Orion ships."}
+    store.add_quotes("f1", [witness])
+    store.add_mentions([{"fact_id": "f1", "text": "Lyra", "role": "context", "entity_id": "e2", "method": "context",
+                         "document_id": "doc_2"}])
+    dated = {"source_datetime": "2024-06-01T00:00:00.000000Z", "valid_from": "2027-01-01T00:00:00.000000Z"}
+    _fact(store, "f1", "Vega pays Orion.", entities=["e1"], restated="new version", **dated)  # doc_1's own rows only
+    assert [q["document_id"] for q in store.quotes_of(["f1"])] == ["doc_2", "doc_1", "doc_1"]
+    assert [(m["entity_id"], m["document_id"]) for m in store.mentions("f1")] == [("e2", "doc_2"), ("e1", None)]
+    assert [r["id"] for r in store.facts_quoting("doc_2")] == ["f1"]
+    store.add_mentions([{"fact_id": "f1", "text": "Vega", "role": "context", "entity_id": "e1", "method": "context"}])
+    assert store.withdraw("f1", "doc_1", "withdrawn") == ["doc_2"]
+    assert [(m["role"], m["document_id"]) for m in store.mentions("f1")] == [("context", "doc_2"), ("about", None)]
+    row = store.fact_row("f1")
+    moved = {"document_id": "doc_2", "chunk_id": "doc_2_c0", "revision": 0,
+             "source_datetime": "2025-01-01T00:00:00.000000Z"}
+    assert {k: row[k] for k in moved} == moved and row["valid_from"] == dated["valid_from"]  # its own start stays
+    assert json.loads(store.events_for("f1")[-1]["data"]) == {"withdrawn": "doc_1", "reason": "withdrawn", **moved}
+    assert store.withdraw("f1", "doc_2", "withdrawn") == [] and store.fact_row("f1")["document_id"] == "doc_2"
+    assert store.quotes("f1") == [] and [m["entity_id"] for m in store.mentions("f1")] == ["e1"]
+
+
+def test_dropping_context_takes_only_what_that_document_gave(store):
+    _doc(store)
+    _doc(store, "doc_2")
+    _entity(store, "e2", "Lyra")
+    _fact(store, "f1", "Vega pays Orion.")
+    store.add_mentions([{"fact_id": "f1", "text": "Lyra", "role": "context", "entity_id": "e2", "method": "context",
+                         "document_id": d} for d in ("doc_1", "doc_2", None)])
+    store.drop_context("f1", "doc_1", ["e2"])  # one with no document is the fact's own document's
+    assert [m["document_id"] for m in store.mentions("f1")] == ["doc_2"] and _types(store, "f1")[-1] == "fact.updated"
+    store.add_mentions([{"fact_id": "f1", "text": "Lyra", "role": "context", "entity_id": "e2", "method": "context"}])
+    store.withdraw("f1", "doc_2", "withdrawn")  # not the owner, so the context no document gave stays
+    assert [m["document_id"] for m in store.mentions("f1")] == [None]
+
+
+def test_a_store_made_before_witnesses_opens_and_keeps_them(tmp_path):
+    old = sqlite3.connect(tmp_path / "store.db")
+    old.execute("create table mentions (fact_id text not null, text text not null, kind text, "
+                "role text not null default 'about', entity_id text, method text, confidence real)")
+    old.close()
+    store = Store(tmp_path / "store.db")
+    store.add_mentions([{"fact_id": "f1", "text": "Lyra", "role": "context", "entity_id": "e2", "method": "context",
+                         "document_id": "doc_2"}])
+    assert [m["document_id"] for m in store.mentions("f1")] == ["doc_2"]
+
+
 def test_status_fields_relations_and_replacement(store):
     _doc(store)
     for i in range(3):
@@ -201,15 +254,16 @@ def test_status_fields_relations_and_replacement(store):
         store.set_fields("f1", **{"x = 1; drop table facts; --": 1})
     store.relate("f1", "f0", "supersedes")
     store.relate("f1", "f0", "supersedes")  # once only
-    store.replace_fact("f2", "f1", "changed")
-    store.replace_fact("f2", "f1", "changed")  # the relation is replaced, not added
-    store.replace_fact("f0", None, "dropped")
+    store.replace_fact("f2", "f1", "changed", "2026-02-01T00:00:00.000000Z")
+    store.replace_fact("f2", "f1", "changed", "2026-02-01T00:00:00.000000Z")  # the relation is replaced, not added
+    store.replace_fact("f0", None, "dropped", "2026-02-01T00:00:00.000000Z")
     assert store.fact_row("f0")["status"] == "replaced" and store.fact_row("f2")["status"] == "replaced"
     assert store.fact_row("f1")["valid_until"] == "2026-01-01T00:00:00.000000Z"
     assert sorted((r["fact_id"], r["relation"], r["other_id"]) for r in store.relations("f1")) == \
         [("f1", "replaces", "f2"), ("f1", "supersedes", "f0")]
     assert _types(store, "f0") == ["fact.added", "fact.superseded", "fact.replaced"]
-    assert json.loads(store.events_for("f2")[-1]["data"]) == {"reason": "changed", "by": "f1"}
+    assert json.loads(store.events_for("f2")[-1]["data"]) == {"reason": "changed", "by": "f1",
+                                                              "replaced_at": "2026-02-01T00:00:00.000000Z"}
     assert _types(store, "f1")[-1] == "fact.updated"
 
 

@@ -756,6 +756,51 @@ work and needs evals before any claim about its quality.
   date, so it keeps the end date the retracted fact gave it and can come back already past its end.
 - Whether a retract takes back the claim or only one source is left to a later PR.
 
+**Decided** (Kyle, 2026-11-30; decision 152): **a fact stands while any document states it.**
+
+- Each document that states a fact is a witness. Its quotes and the `context` mentions it gave are its own, and a
+  `context` mention records the document that gave it. Mentions from extraction, linking, and claims describe the
+  claim and stay with the fact.
+- The `distinct` fact eval lists only facts its own document saved before it. A document's facts are all checked
+  before any is saved, so the list is almost always empty, and then `distinct` is not asked. A restatement goes on to
+  resolve, where "duplicate" confirms the stored fact, so the second document leaves its quote and its context and
+  restarts the clock (decision 52). A fact that links no entity is compared with the stored facts most like it.
+- A new version of a document takes its own quotes and context off a fact it no longer states. It does so for a fact
+  it confirmed whatever the fact's status, so a superseded fact that comes back stands only on the documents that
+  still state it. The fact is `replaced` only when no other document quotes it. If the fact's own document leaves, the
+  remaining witness that Factoid read first owns it, and the fact takes that document's date. A `valid_from` at the
+  old document's date moves with it. Factoid records nothing about where a `valid_from` came from, so one the text
+  states moves too when it equals the document's date, as "from 1 March 2025" does in a document dated 1 March 2025.
+- A new version that changes a fact another document still states does not replace it. Resolve's answer applies, as
+  for any stored fact, so the new fact supersedes, ends, corrects, or contradicts it.
+- A new version that confirms a fact again swaps its old quotes and context for the new ones, so they do not pile up.
+  One that confirms it with the same quotes and context changes nothing. A re-save of one document keeps the quotes
+  and context other documents gave.
+- `withdraw_document(document_id, reason="")` takes a document back, and its quotes and context leave every fact. A
+  fact that no other document quotes becomes `replaced`, unless a person retracted it, so a superseded one does not
+  come back when what superseded it is retracted. What a fact that still stood superseded, ended, or corrected is
+  restored by decision 151's rule, and so is what a `replaced` fact did once its last quote leaves. A fact that no
+  document quotes no longer holds another fact retired, and when what retired it is retracted, what it did is undone
+  too, as for a retracted fact. A retract still judges the claim, for every document.
+- A withdrawal's undo calls `restore` as a retract's does, with a reason such as "F12 was replaced", which names the
+  fact that left. A `before_restore` that raises `Skip` keeps the fact retired on either path (Kyle, 2026-11-30): a
+  project that will not bring a fact back means it whichever change tried.
+- Two points of decision 151 change. A fact from an older version of its document comes back after a retract while
+  another document still quotes it, since that document still states it. And a retract takes back the claim, for every
+  document, while taking back one source is `withdraw_document`, which decision 151 left to a later PR.
+- A `fact.replaced` event records `replaced_at`. For a fact a new version changed, it is the `source_datetime` of the
+  fact that replaced it, which for a table's cell is its row's date. For a fact a new version dropped, it is the
+  version's `source_datetime`, and for a withdrawal, the time of the withdrawal. Without a date, it is the time
+  Factoid read the document. An app reads when a fact was replaced from the event, not from the store's revisions.
+- Not changed: keyed structured tables update their rows in place, so a confirmation from one still adds to its old
+  quotes. A new version that drops a claim's last witness replaces it as before, and restores nothing. A
+  confirmation still writes no event. A withdrawn document stays stored for `again=True`, which reads it as new, so
+  a claim only it stated gets a new fact with a new id. A superseded fact that its own document's new version drops
+  keeps that document's quote, as before.
+- A withdrawn document's chunks leave the store and the index, so chunk search no longer finds them. Ingesting the
+  document with `again=True` brings them back. Chunk search about an entity counts each document with a fact about
+  it, whatever the fact's status, and a document that gave the entity as `context` to a fact it confirmed.
+
 **Proposed: freshness weighting in search.**
 
 - From a fact's validity distribution (see "Time on a fact"), Factoid computes the probability the fact is still
@@ -1342,10 +1387,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
 - **A duplicate** adds its quotes to the stored fact, which restarts its clock, with no fact event. It also links the
   stored fact to each of its document's `context` entities that the fact does not link yet, with an `entity.linked`
   event each, and indexes the fact again with the vector it has, so search finds it under that entity (decision 117).
-  A cell that is the same on a keyed re-import gets its document's context the same way.
-- **A new key joins by name** (`join_by_name`) only the one entity of its class with that exact name and no value for
-  the key. Limit: the key stays on that entity when the document that gave it changes or is withdrawn, as a key from
-  an `Identity` column always has.
+  A cell that is the same on a keyed re-import gets its document's context the same way, and loses the context the
+  document no longer gives, as a restated fact does, with a `fact.updated` event.
 - **A retract undoes what the fact did** (decision 151). When `Fact.retract` or `--keep` retracts a fact
   that still stood, its open contradictions are settled with `how: retracted`, and each fact it superseded, ended, or
   corrected that is still retired is restored, unless a fact that is not retracted still holds it there, or its
@@ -1357,6 +1400,19 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   open again, with a `fact.contradicted` event on each side, if the other side still stands.
   The retract and its undo run in one `store.tx()`. A SQLite transaction inside another is part of it, and Postgres
   nests one as a savepoint.
+- **Witnesses** (decision 152). `mentions.document_id` names the document that gave a `context` mention;
+  stores made before it get the column empty, and the owner's next save replaces those `context` mentions with its
+  own. `store.withdraw` takes one document's quotes and context off a fact, and when that is the owner, the context
+  with no document too. It hands the fact to the remaining witness with the earliest `document.saved` event, with the
+  chunk that holds its first quote and its `source_datetime`.
+  `store.save_fact` replaces only the rows of the documents it quotes. `_similar_facts` filters the index by
+  `document_id`, so `distinct` sees only the fact's own document, and is not asked when it has nothing to list.
+  `related_facts` drops its entity filter for a fact that links no entity. The API and exports give each `context`
+  mention its `document_id`. A retract's undo restores a fact whose `revision` is older than its document's when
+  another document quotes it.
+- **A new key joins by name** (`join_by_name`) only the one entity of its class with that exact name and no value for
+  the key. Limit: the key stays on that entity when the document that gave it changes or is withdrawn, as a key from
+  an `Identity` column always has.
 - **A passed deadline** (Open in "Time on a fact") is scored as one half in validity until it is decided.
 - **Extraction never drops a chunk silently.** An answer that is cut off or malformed is retried as two half chunks.
   Before this, about 1% of chunks were lost, and with them clauses such as a governing-law section.
@@ -1461,7 +1517,7 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   supersession 1 of 2. Details are in `examples/legal/README.md`.
 - **Default decision model** (decision 139): `typesafe/jev-1.14.0`, in `settings.py`, the `jev` preset, and the
   example apps.
-- **PyPI:** 0.1.33 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
+- **PyPI:** 0.1.34 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
 - **Landing page** (decisions 124, 126, 131, 136, and 141): Jinja templates in `site/` with one shared header, nav, and
   footer, served by Flask while you work and built to self-contained static pages (`site/app.py`). Hosted on GitHub
   Pages at https://endgame-labs.github.io/factoid/; `.github/workflows/pages.yml` builds and publishes it on every
@@ -1999,4 +2055,27 @@ All dates are 2026-11-13 unless noted.
      event log, since the log is never pruned and section 10 already points that way. And it calls `restore`, which
      gains an optional `reason`, so a project's override and hooks hear each fact that comes back; a `before_restore`
      that raises `Skip` keeps that fact retired. No new column and no model calls.
+152. Decided (Kyle, 2026-11-30; proposed by Dustin Larimer 2026-11-29): a fact stands while any document states it
+     ("Resolving"). A merged fact kept one `document_id`, and its life followed that document alone. When the owner's
+     new version dropped the claim, the fact was `replaced` while another document still stated it. When a confirming
+     document's new version dropped it, that document's old quote stayed, and when it restated it, its quotes piled up.
+     A re-save of the owner wiped every other document's quotes and context. Many cross-document repeats never merged at
+     all: the `distinct` fact eval listed other documents' facts and dropped the repeat whole, so the second document
+     left no quote, context, or clock restart. The committed scorecards count 48 such drops on NBA, up to 7 per legal
+     suite, and 1 on MediaSum, and they do not count resolve's duplicates, so the split is unmeasured. Now each document
+     is a witness: its quotes and the `context` mentions it gave come and go with it, a fact is `replaced` only when no
+     document quotes it, and resolve judges repeats. `distinct` sees only facts the same document saved earlier, which a
+     document read in one pass has none of, so it is seldom asked. This reverses 0.1.30's choice that `distinct` still
+     sees three facts from other documents while a document is revised. A fact that links no entity is compared in
+     resolve with the stored facts most like it, since no entity narrows the search. `withdraw_document` takes a
+     document back, and a fact it alone stated is undone as decision 151 undoes a retracted one. A retract takes back
+     the claim, and `withdraw_document` takes back one source, which decision 151 left to a later PR. A fact from an
+     older version of its document comes back after a retract while another document still states it. One new column,
+     `mentions.document_id`. The cost on the fakes: five documents that repeat three claims take 31 model requests,
+     against 19 before, one resolve request per repeat, and keep 15 quotes, against 3. A fact that links no entity costs
+     one resolve request once anything is stored, so ten such facts that repeat nothing take 19 requests, against 10.
+     Not yet measured on real models: how many repeats now reach resolve and merge, how many resolve keeps as new facts,
+     and how often a fact that links no entity, now compared with stored facts about other things, supersedes or
+     contradicts one of them. Kyle also decided that a `before_restore` that raises `Skip` keeps a fact retired on a
+     withdrawal's undo too, as on a retract's.
 

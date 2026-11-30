@@ -7,6 +7,7 @@ import pytest
 
 from factoid import Entity, Fact, Identity, Ignore, Mention, Property, StructuredDocument, Text
 from factoid.document import Raw
+from factoid.exports import changes
 from factoid.structured import read_rows
 
 
@@ -120,18 +121,31 @@ def test_cell_facts_carry_what_their_document_is_about(make_app, fake):
         """One company's list of contracts."""
 
         def context_entities(self):
-            return [Mention(self.metadata["owner"], kind="Company", keys={"company_id": self.metadata["owner_id"]})]
+            owner = self.metadata.get("owner")
+            return [Mention(owner, kind="Company", keys={"company_id": self.metadata["owner_id"]})] if owner else []
 
     app = make_app(documents=[TargetRegister], entities=[Agreement, Company], facts=[Fact])
+
+    def about(key):
+        return {h.fact.id for h in app.search_facts("contract", about=Company.get(app.store.entity_by_key(
+            "company_id", key)))}
+
     result = app.ingest(Raw(REGISTER, {"owner": "Lyra Holdings", "owner_id": "L-7"}, uri="register.csv"),
                         document_type=TargetRegister)
-    for again in (False, True):  # the same rows under a new owner keep their facts, which gain the owner once
+    ids = {f.id for f in result.facts}
+    assert len(ids) == 2 and about("L-7") == ids
+    for again in (False, True):  # the same rows under a new owner keep their facts, which move to the owner once
         app.ingest(Raw(REGISTER, {"owner": "Mira Partners", "owner_id": "M-2"}, uri="register.csv"),
                    document_type=TargetRegister, again=again)
-    owners = [app.store.entity_by_key("company_id", key) for key in ("L-7", "M-2")]
-    assert len(result.facts) == 2 and {f.id for f in Company.get(owners[1]).facts()} == {f.id for f in result.facts}
+    assert about("L-7") == set() and about("M-2") == ids
+    mira = app.store.entity_by_key("company_id", "M-2")
     for fact in result.facts:
-        assert [m.entity_id for m in Fact.get(fact.id).mentions if m.role == "context"] == owners
+        assert [m.entity_id for m in Fact.get(fact.id).mentions if m.role == "context"] == [mira]
+    since = app.store.last_event()
+    app.ingest(Raw(REGISTER, {}, uri="register.csv"), document_type=TargetRegister, again=True)
+    exported = changes(app, since, app.store.last_event()).facts
+    assert about("M-2") == set() and {r["id"] for r in exported} == ids
+    assert not any(m["role"] == "context" for r in exported for m in r["mentions"])
 
 
 def test_records_and_a_header_that_matches_no_class(make_app, fake):

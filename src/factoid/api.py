@@ -160,7 +160,8 @@ def _fact(app: Any, f: Any) -> dict[str, Any]:
                     "start": q.start, "end": q.end, "speaker": q.speaker, "said_at": q.said_at,
                     **({"attrs": q.attrs} if q.attrs else {})}
                    for q in f.quotes],
-        "mentions": [{"text": m.text, "role": m.role, "entity_id": m.entity_id} for m in f.mentions],
+        "mentions": [{"text": m.text, "role": m.role, "entity_id": m.entity_id,
+                      **({"document_id": m.document_id} if m.document_id else {})} for m in f.mentions],
     }
 
 

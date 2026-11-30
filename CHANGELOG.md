@@ -2,6 +2,29 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
+## 0.1.34 (2026-11-30)
+
+- **A fact stands while any document states it.** Each document that states a fact is a witness, with its own quotes and
+  `context` links. A document's new version takes off only its own quotes and links, and a fact is `replaced` only when
+  no document quotes it. If its own document leaves, the witness Factoid read first owns it, with that document's date.
+  A re-save keeps other documents' quotes, and a confirming document's new version no longer piles up quotes. The
+  `distinct` fact eval no longer lists other documents' facts, so a repeat goes to resolve and confirms the stored fact
+  instead of being dropped, at one resolve request per repeat. `distinct` is not asked when it has nothing to list,
+  which is most of the time. A fact that links no entity is compared with the stored facts most like it. New
+  `app.withdraw_document(document_id, reason="")` takes a document back, replaces each fact only it stated, a superseded
+  one too, and undoes what such a fact did, at once or when what retired it is retracted. Reading it again makes new
+  facts, with new ids. It raises `LookupError` for a document that is not stored. Its chunks leave chunk search until it
+  is ingested again with `again=True`. Chunk search about an entity also finds a document that gave it as `context` to a
+  fact it confirmed. Stores gain a `mentions.document_id` column on open, and the API and exports give it for each
+  `context` mention. A retract brings back a fact from an older version of its document while another document still
+  states it. A cell that is the same on a keyed re-import loses the context its document no longer gives, as a
+  restated fact does, with a `fact.updated` event that exports pick up.
+- **A replaced fact says when.** A `fact.replaced` event records `replaced_at`. For a fact a new version changed, it
+  is the `source_datetime` of the fact that replaced it: the version's date, or for a table's cell, its row's date. For
+  a fact a new version dropped, it is the version's `source_datetime`, and for a withdrawal, the time of the
+  withdrawal. Without a date, it is the time Factoid read the document. An app can show when a fact was replaced from
+  the event alone.
+
 ## 0.1.33 (2026-11-30)
 
 - **Context reaches every fact a document gives.** `context_entities()` links every fact from a document to what the
