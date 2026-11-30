@@ -23,7 +23,7 @@ from typing import Any, TypeVar
 
 from .dates import format_datetime, now, parse_datetime
 from .document import Document, ProseDocument, Raw, Replacement, UnclaimedDocument, classify_raw
-from .entity import Entity
+from .entity import Entity, join_by_name
 from .fact import Fact, Mention, Quote
 from .fact_evals import EvalResult
 from .judge import Noul
@@ -331,34 +331,40 @@ class Factoid:
         with closing(checked):  # a failure here cancels the checks not yet started
             for fact in (f for group in checked for f in group):
                 run_step(fact, "link")
-                linked = {m.entity_id for m in fact.mentions if m.entity_id}
-                fact.mentions += [replace(m) for m in context if m.entity_id not in linked]
-                if self._resolve(fact):
+                _add_context(fact, context)
+                if self._resolve(fact, context):
                     run_step(fact, "save")
                     saved.append(fact)
         return saved
 
     def _context_mentions(self, document: Document) -> list[Mention]:
-        """The document's `context_entities`, linked by key, then by exact name, or created: no model call."""
+        """The document's `context_entities`, linked by key, then by exact name, or created: no model call. One with
+        keys joins a same-named entity only when that entity has no value for them (`join_by_name`)."""
         hook = getattr(document, "context_entities", None)
         out = []
         for given in (hook() if hook else []):
             klass = self.entity_class(given.kind) if given.kind else Entity
-            entity_id = next((found for key, value in given.keys.items()
-                              if (found := self.store.entity_by_key(key, str(value)))), None)
-            if entity_id is None:
+            keys = {k: str(v) for k, v in given.keys.items()}
+            entity_id = next((found for key, value in keys.items() if (found := self.store.entity_by_key(key, value))),
+                             None)
+            if entity_id is None and keys:
+                entity_id = join_by_name(klass, given.text, keys)
+            elif entity_id is None:
                 entity_id = next((r["id"] for r in self.store.entities_named(given.text)
                                   if r["name"].lower() == given.text.lower()
                                   and (klass is Entity or r["class"] == stored_name(klass))), None)
             if entity_id is None:
                 kind = given.kind if klass is Entity else None
-                entity_id = klass.create(given.text, kind=kind, keys={k: str(v) for k, v in given.keys.items()}).id
+                entity_id = klass.create(given.text, kind=kind, keys=keys).id
+            # the name in the document's own text is this entity, not another of the same name
+            self.document_entities.setdefault(document.id, {})[" ".join(given.text.lower().split())] = entity_id
             out.append(Mention(text=given.text, kind=given.kind, role="context", entity_id=entity_id,
                                method="context", confidence=1.0))
         return out
 
-    def _resolve(self, fact: Fact) -> bool:
-        """Run resolve and apply its answers. False when the fact is a duplicate, which confirms the stored one."""
+    def _resolve(self, fact: Fact, context: list[Mention]) -> bool:
+        """Run resolve and apply its answers. False when the fact is a duplicate, which confirms the stored one with
+        its quotes and `context`, the document's context mentions."""
         outcome = run_step(fact, "resolve")
         outcome = [] if outcome is SKIPPED else outcome
         old = set(self._revising.get(fact.document_id or "", {}).values())
@@ -378,7 +384,7 @@ class Factoid:
             outcome = [o for o in outcome if o[1].id not in old]
         duplicate = next((other for answer, other, _ in outcome if answer == "duplicate"), None)
         if duplicate is not None:
-            self._confirm(duplicate, fact)
+            self._confirm(duplicate, fact, context)
             self._duplicates[fact.document_id] += 1
             if type(fact).duplicate_applies_changes:
                 self._apply_changes_as(duplicate, fact, outcome)
@@ -419,7 +425,8 @@ class Factoid:
     def save_cell_facts(self, document: Document, facts: list[Fact]) -> list[Fact]:
         """Save facts from structured cells. They come from the data, not a model, so they skip the fact evals, and
         resolve unless the class sets `resolve_cells`. A cell whose row key and column already have a current fact
-        keeps that fact when the text is the same, and supersedes it by rule when the value changed."""
+        keeps that fact when the text is the same, with the document's context added, and supersedes it by rule when
+        the value changed."""
         if not facts:
             return []
         classes = list(getattr(document, "fact_classes", None) or self.fact_classes)
@@ -432,6 +439,7 @@ class Factoid:
                                               document_id=document.id))
                 continue
             kept.append(fact)
+        context = self._context_mentions(document)
         stored: dict[tuple[str, str], Fact] = {}
         for old in self.list_facts(document_id=document.id):
             cell = old.scores.get("cell")
@@ -443,6 +451,7 @@ class Factoid:
             old = stored.get((str(cell["key"]), str(cell["column"])))
             if old is not None and old.text == fact.text:
                 self._duplicates[fact.document_id] += 1
+                self._add_stored_context(old, context)
                 continue
             fresh.append(fact)
             if old is not None:
@@ -454,8 +463,9 @@ class Factoid:
             run_step(fact, "link")
             if fact.id in replaces:
                 run_step(fact, "supersede", replaces[fact.id])
-            elif resolving and not self._resolve(fact):
+            elif resolving and not self._resolve(fact, context):
                 continue
+            _add_context(fact, context)  # after resolve: every row shares it, so it would make each row a candidate
             run_step(fact, "save")
             saved.append(fact)
         return saved
@@ -594,9 +604,20 @@ class Factoid:
         if result.note:
             fact.scores["note"] = result.note
 
-    def _confirm(self, existing: Fact, new: Fact) -> None:
-        """A duplicate confirms a stored fact: its quotes are added, which restarts the clock."""
+    def _confirm(self, existing: Fact, new: Fact, context: list[Mention]) -> None:
+        """A duplicate confirms a stored fact: its quotes are added, which restarts the clock, and so is the context
+        of its document."""
         self.store.add_quotes(existing.id, [vars(q) for q in new.quotes])
+        self._add_stored_context(existing, context)
+
+    def _add_stored_context(self, fact: Fact, context: list[Mention]) -> None:
+        """Give a stored fact each `context` mention whose entity it does not link yet. The index filters facts by
+        entity, so the fact is indexed again, with the vector the index has for it."""
+        added = _add_context(fact, context)
+        if added:
+            self.store.add_mentions([{**vars(m), "fact_id": fact.id} for m in added])
+            fact.vector = getattr(fact, "vector", None) or self.index.vectors(self.ns("facts"), [fact.id]).get(fact.id)
+            self._index_fact(fact)
 
     # -- saving and loading ---------------------------------------------------------------------------------
 
@@ -1234,6 +1255,14 @@ def _store(setting: Any, root: Path, data: Path, *, in_memory: bool, data_dir_gi
 def _recast(fact: Fact, klass: type[Fact]) -> Fact:
     fact.__class__ = klass
     return fact
+
+
+def _add_context(fact: Fact, context: list[Mention]) -> list[Mention]:
+    """Give the fact each `context` mention whose entity it does not link yet, and return those."""
+    linked = {m.entity_id for m in fact.mentions if m.entity_id}
+    added = [replace(m) for m in context if m.entity_id not in linked]
+    fact.mentions += added
+    return added
 
 
 def _judge_questions(method: Any) -> dict[str, Any]:

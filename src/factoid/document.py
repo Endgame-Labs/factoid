@@ -181,7 +181,8 @@ class Document(Registered, ModelCalls):
         """What this document is about (an account, a deal, a case), for facts that do not name it. Each is a
         `Mention` with a name, a `kind` (an entity class name), and `keys` that identify it, such as
         `Mention("Brightwater Logistics", kind="Account", keys={"crm_id": "001A"})`. Each is linked by key, then by
-        exact name, or created, with no model call, and every fact from the document gets it as a `context` mention."""
+        exact name, or created, with no model call; one with keys joins only an entity with no value for them. Every
+        fact from the document gets it as a `context` mention."""
         return []
 
     def state(self) -> dict[str, Any]:

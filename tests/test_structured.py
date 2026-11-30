@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from factoid import Entity, Fact, Identity, Ignore, Property, StructuredDocument, Text
+from factoid import Entity, Fact, Identity, Ignore, Mention, Property, StructuredDocument, Text
 from factoid.document import Raw
 from factoid.structured import read_rows
 
@@ -115,6 +115,25 @@ def test_text_cells_go_through_extraction_with_the_row_entity_known(make_app, fa
     assert (fact.quotes[0].passage_n, fact.quotes[0].section) == (1, "notes")
 
 
+def test_cell_facts_carry_what_their_document_is_about(make_app, fake):
+    class TargetRegister(ContractRegister):
+        """One company's list of contracts."""
+
+        def context_entities(self):
+            return [Mention(self.metadata["owner"], kind="Company", keys={"company_id": self.metadata["owner_id"]})]
+
+    app = make_app(documents=[TargetRegister], entities=[Agreement, Company], facts=[Fact])
+    result = app.ingest(Raw(REGISTER, {"owner": "Lyra Holdings", "owner_id": "L-7"}, uri="register.csv"),
+                        document_type=TargetRegister)
+    for again in (False, True):  # the same rows under a new owner keep their facts, which gain the owner once
+        app.ingest(Raw(REGISTER, {"owner": "Mira Partners", "owner_id": "M-2"}, uri="register.csv"),
+                   document_type=TargetRegister, again=again)
+    owners = [app.store.entity_by_key("company_id", key) for key in ("L-7", "M-2")]
+    assert len(result.facts) == 2 and {f.id for f in Company.get(owners[1]).facts()} == {f.id for f in result.facts}
+    for fact in result.facts:
+        assert [m.entity_id for m in Fact.get(fact.id).mentions if m.role == "context"] == owners
+
+
 def test_records_and_a_header_that_matches_no_class(make_app, fake):
     app = build(make_app, fake)
     doc = ContractRegister.from_records([{"contract_id": "C-9", "counterparty": "Lyra", "governing_law": "Texas",
@@ -198,13 +217,29 @@ def test_an_identity_named_through_its_name_template_is_mentioned(make_app, fake
     assert [(m.role, m.text) for m in fact.mentions] == [("subject", "D-1"), ("about", "Vega Corp")]
 
 
-def test_a_new_key_joins_the_entity_with_that_exact_name(make_app, fake):
+def test_a_new_key_joins_the_entity_with_that_exact_name_and_no_value_for_it(make_app, fake):
     app = build(make_app, fake)
     vega = Company.create("Vega Corp")
+    orion = Company.create("Orion Inc", keys={"company_name": "Orion Holdings"})  # another value: another company
     result = app.ingest(Raw(REGISTER, uri="register.csv"))
     linked = {m.entity_id for f in result.facts for m in f.mentions if m.role == "about"}
     assert vega.id in linked and Company.find("Vega Corp").id == vega.id
     assert app.store.entity_by_key("company_name", "Vega Corp") == vega.id
+    assert app.store.entity_by_key("company_name", "Orion Inc") not in (None, orion.id)
+
+
+def test_a_new_key_joins_no_entity_when_two_have_that_name(make_app, fake):
+    class Domains(StructuredDocument):
+        """One company per row, by its web domain."""
+
+        row_entity = Company
+        columns = {"domain": Identity(Company, "domain", name="{name}"), "name": Ignore(),
+                   "tier": "{name} is tier {tier}."}
+
+    app = make_app(documents=[Domains], entities=[Company], facts=[Fact])
+    acmes = {Company.create("Acme", keys={"crm_id": crm_id}).id for crm_id in ("001A", "009Z")}
+    app.ingest(Raw("domain,name,tier\nacme.com,Acme,gold\n", uri="domains.csv"))
+    assert app.store.entity_by_key("domain", "acme.com") not in {None, *acmes}  # which one it is, no name says
 
 
 def test_resolve_cells_lets_a_later_row_supersede_an_earlier_one(make_app, fake):
@@ -223,17 +258,34 @@ def test_resolve_cells_lets_a_later_row_supersede_an_earlier_one(make_app, fake)
             "status": "In the {series} series, {status}.",
         }
 
+        def context_entities(self):  # every row shares it, so it must not decide what a row is compared with
+            return [Mention("Celtics", keys={"team": "Celtics"})]
+
+    class Recaps(Games):
+        """One game per row, from another feed."""
+
+        def context_entities(self):
+            return [Mention("Warriors", keys={"team": "Warriors"})]
+
     def choice(question, state, name):
         options = [k for k, _ in question.options]
         if name.startswith("F"):
-            return {k: (0.9 if k == "supersedes" else 0.02) for k in options}
+            same = state["new_fact"]["text"] == state["stored_facts"][name]["text"]
+            return {k: (0.9 if k == ("duplicate" if same else "supersedes") else 0.02) for k in options}
         return fake._default_choice(question, state, name)
 
     fake.choice = choice
-    app = make_app(documents=[Games], entities=[Series], facts=[Fact])
+    app = make_app(documents=[Games, Recaps], entities=[Series], facts=[Fact])
     result = app.ingest(Raw("game,date,series,status\n"
+                            "E7,2022-05-29T01:00:00Z,East,the Celtics win 4-3\n"
                             "G1,2022-06-03T01:00:00Z,Finals,the Celtics lead 1-0\n"
-                            "G2,2022-06-06T00:00:00Z,Finals,the series is tied 1-1\n", uri="games.csv"))
-    first, second = sorted(result.facts, key=lambda f: f.valid_from)
-    assert app.load_fact(first.id).status == "superseded"
-    assert app.load_fact(second.id).status == "current"
+                            "G2,2022-06-06T00:00:00Z,Finals,the series is tied 1-1\n", uri="games.csv"),
+                        document_type=Games)
+    rows = sorted(result.facts, key=lambda f: f.valid_from)
+    assert [app.load_fact(f.id).status for f in rows] == ["current", "superseded", "current"]
+    g2 = "game,date,series,status\nG2,2022-06-06T00:00:00Z,Finals,the series is tied 1-1\n"
+    recap = app.ingest(Raw(g2, uri="recaps.csv"), document_type=Recaps)
+    app.ingest(Raw(g2, uri="games.csv"), document_type=Games, again=True)  # the other feed's context stays
+    warriors = Entity.get(app.store.entity_by_key("team", "Warriors"))
+    assert recap.facts == [] and rows[-1].id in {f.id for f in warriors.facts()}
+    assert rows[-1].id in {h.fact.id for h in app.search_facts("series", about=warriors)}
