@@ -17,18 +17,6 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   one's facts. Now it joins an entity of that name only when that entity has no value for those keys, which then gets
   them, and makes a new entity otherwise. A structured `Identity` cell follows the same rule. A mention with no keys is
   still linked by exact name. A name in a document's facts links to that document's own context entity.
-- **A retract undoes what the fact did.** Retracting a fact that had superseded, ended, or corrected another left the
-  older fact retired, so nothing current was left. Now `fact.retract(reason)` and `--keep` bring back each fact that
-  the retracted one changed, with the end date it had. A fact stays retired while a fact that is not retracted still
-  holds it. A fact from an older version of its document stays retired too, unless another document still states
-  it. The retracted fact's open contradictions are settled, with `fact.settled` events that say `how: retracted`. When a
-  fact comes back, a contradiction that the fact which retired it settled as new evidence is open again, with a
-  `fact.contradicted` event on each side. One a person settled stays settled. The retract and its undo are one
-  transaction. The undo calls `restore`, so a project's override and its hooks hear each fact that comes back, and
-  `restore` takes an optional `reason`. `fact.superseded` and `fact.ended` events gain `previous_valid_until`, and a
-  restore writes `fact.restored` and `fact.updated` events, which exports pick up. A fact retired before this version
-  comes back with the end date the retracted fact gave it, so it can come back already past its end. A retract made
-  before the upgrade is not undone.
 - **A fact stands while any document states it.** Each document that states a fact is a witness, with its own quotes and
   `context` links. A document's new version takes off only its own quotes and links, and a fact is `replaced` only when
   no document quotes it. If its own document leaves, the witness Factoid read first owns it, with that document's date.
@@ -41,12 +29,27 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   facts, with new ids. It raises `LookupError` for a document that is not stored. Its chunks leave chunk search until it
   is ingested again with `again=True`. Chunk search about an entity also finds a document that gave it as `context` to a
   fact it confirmed. Stores gain a `mentions.document_id` column on open, and the API and exports give it for each
-  `context` mention.
+  `context` mention. A retract brings back a fact from an older version of its document while another document still
+  states it.
 - **A replaced fact says when.** A `fact.replaced` event records `replaced_at`. For a fact a new version changed, it
   is the `source_datetime` of the fact that replaced it: the version's date, or for a table's cell, its row's date. For
   a fact a new version dropped, it is the version's `source_datetime`, and for a withdrawal, the time of the
   withdrawal. Without a date, it is the time Factoid read the document. An app can show when a fact was replaced from
   the event alone.
+
+## 0.1.32 (2026-11-30)
+
+- **A retract undoes what the fact did.** Retracting a fact that had superseded, ended, or corrected another left the
+  older fact retired, so nothing current was left. Now `fact.retract(reason)` and `--keep` bring back each fact that
+  the retracted one changed, with the end date it had. A fact stays retired while a fact that is not retracted still
+  holds it. A fact from an older version of its document stays retired too. The retracted fact's open contradictions
+  are settled, with `fact.settled` events that say `how: retracted`. When a fact comes back, a contradiction that the
+  fact which retired it settled as new evidence is open again, with a `fact.contradicted` event on each side. One a
+  person settled stays settled. The retract and its undo are one transaction. The undo calls `restore`, so a
+  project's override and its hooks hear each fact that comes back, and `restore` takes an optional `reason`.
+  `fact.superseded` and `fact.ended` events gain `previous_valid_until`, and a restore writes `fact.restored` and
+  `fact.updated` events, which exports pick up. A fact retired before this version comes back with the end date the
+  retracted fact gave it, so it can come back already past its end. A retract made before the upgrade is not undone.
 
 ## 0.1.31 (2026-11-27)
 

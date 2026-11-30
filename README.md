@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Endgame-Labs/factoid/main/docs/art/factoid.dark.gif">
+    <img width="429" alt="A card-catalog drawer with three index cards rising out of it, each with a heading and lines of text." src="https://raw.githubusercontent.com/Endgame-Labs/factoid/main/docs/art/factoid.light.gif">
+  </picture>
+</p>
+
 # Factoid 📚
 
 [![Website](https://img.shields.io/badge/website-open.endgame.io%2Ffactoid-2563eb.svg)](https://open.endgame.io/factoid)
@@ -11,7 +18,7 @@
 **Website:** https://open.endgame.io/factoid, with an interactive
 [What is a fact?](https://endgame-labs.github.io/factoid/what-is-a-fact.html) page.
 
-> **Status: Version 0.1.31.** Factoid runs end to end, and five example apps publish their eval results. It covers
+> **Status: Version 0.1.32.** Factoid runs end to end, and five example apps publish their eval results. It covers
 > ingest, fact extraction with evals, entities, supersession and as-of search, settling contradictions, eval suites,
 > exports, an HTTP API, and an MCP server. [SPEC.md](https://github.com/Endgame-Labs/factoid/blob/main/SPEC.md) section 17 lists what is built.
 > [CHANGELOG.md](https://github.com/Endgame-Labs/factoid/blob/main/CHANGELOG.md) lists what changed in each version.

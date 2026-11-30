@@ -735,8 +735,8 @@ work and needs evals before any claim about its quality.
   or corrects it. This is the rule settling uses: a side goes back to `current` unless another open contradiction holds
   it.
 - Only a fact that is still superseded, ended, or corrected comes back. A fact a person retracted stays retracted. A
-  `replaced` fact never comes back, and neither does a fact from an older version of its document that no other
-  document quotes, because no document states it now.
+  `replaced` fact never comes back, and neither does a fact from an older version of its document, because the
+  document's newest version no longer states it.
 - A retracted fact that no longer stood restores nothing yet, because the fact that retired it holds the value now.
   When that fact is retracted too, what both changed is undone, so the order of the retracts does not matter.
 - The retracted fact's open contradictions are settled, so each other side goes back to `current` unless another open
@@ -754,7 +754,7 @@ work and needs evals before any claim about its quality.
   `--keep both`. A fact that a `replaced` fact holds stays retired, because a `replaces` relation is not followed, so
   retracting the new version's fact can leave nothing current. A fact retired before this version has no recorded end
   date, so it keeps the end date the retracted fact gave it and can come back already past its end.
-- A retract takes back the claim, for every document. Taking back one source is `withdraw_document` (decision 152).
+- Whether a retract takes back the claim or only one source is left to a later PR.
 
 **Proposed** (decision 152): **a fact stands while any document states it.**
 
@@ -782,6 +782,9 @@ work and needs evals before any claim about its quality.
   restored by decision 151's rule, and so is what a `replaced` fact did once its last quote leaves. A fact that no
   document quotes no longer holds another fact retired, and when what retired it is retracted, what it did is undone
   too, as for a retracted fact. A retract still judges the claim, for every document.
+- Two points of decision 151 change. A fact from an older version of its document comes back after a retract while
+  another document still quotes it, since that document still states it. And a retract takes back the claim, for every
+  document, while taking back one source is `withdraw_document`, which decision 151 left to a later PR.
 - A `fact.replaced` event records `replaced_at`. For a fact a new version changed, it is the `source_datetime` of the
   fact that replaced it, which for a table's cell is its row's date. For a fact a new version dropped, it is the
   version's `source_datetime`, and for a withdrawal, the time of the withdrawal. Without a date, it is the time
@@ -1386,14 +1389,14 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
 - **A retract undoes what the fact did** (decision 151). When `Fact.retract` or `--keep` retracts a fact
   that still stood, its open contradictions are settled with `how: retracted`, and each fact it superseded, ended, or
   corrected that is still retired is restored, unless a fact that is not retracted still holds it there, or its
-  `revision` is older than its document's and no other document quotes it. A retracted fact among them has its own
-  changes undone the same way. The restored fact gets a `fact.restored` event that names the retracted fact. It gets
-  back the `valid_until` that the first `fact.superseded` or `fact.ended` event since it was last restored records as
-  `previous_valid_until`. When the event has no such key, it keeps the end date the retracted fact gave it, so it can
-  come back already past its end. A pair it was in that a `fact.settled` event since then says was settled by one of the
-  facts that held it is open again, with a `fact.contradicted` event on each side, if the other side still stands. The
-  retract and its undo run in one `store.tx()`. A SQLite transaction inside another is part of it, and Postgres nests
-  one as a savepoint.
+  `revision` is older than its document's. A retracted fact among them has its own changes undone the same way. The
+  restored fact gets a `fact.restored` event that names the retracted fact. It gets back the `valid_until` that the
+  first `fact.superseded` or `fact.ended` event since it was last restored records as `previous_valid_until`. When
+  the event has no such key, it keeps the end date the retracted fact gave it, so it can come back already past its
+  end. A pair it was in that a `fact.settled` event since then says was settled by one of the facts that held it is
+  open again, with a `fact.contradicted` event on each side, if the other side still stands.
+  The retract and its undo run in one `store.tx()`. A SQLite transaction inside another is part of it, and Postgres
+  nests one as a savepoint.
 - **Witnesses** (decision 152, Proposed). `mentions.document_id` names the document that gave a `context` mention;
   stores made before it get the column empty, and the owner's next save replaces those `context` mentions with its
   own. `store.withdraw` takes one document's quotes and context off a fact, and when that is the owner, the context
@@ -1402,7 +1405,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   `store.save_fact` replaces only the rows of the documents it quotes. `_similar_facts` filters the index by
   `document_id`, so `distinct` sees only the fact's own document, and is not asked when it has nothing to list.
   `related_facts` drops its entity filter for a fact that links no entity. The API and exports give each `context`
-  mention its `document_id`.
+  mention its `document_id`. A retract's undo restores a fact whose `revision` is older than its document's when
+  another document quotes it.
 - **A new key joins by name** (`join_by_name`) only the one entity of its class with that exact name and no value for
   the key. Limit: the key stays on that entity when the document that gave it changes or is withdrawn, as a key from
   an `Identity` column always has.
@@ -1510,7 +1514,7 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   supersession 1 of 2. Details are in `examples/legal/README.md`.
 - **Default decision model** (decision 139): `typesafe/jev-1.14.0`, in `settings.py`, the `jev` preset, and the
   example apps.
-- **PyPI:** 0.1.31 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
+- **PyPI:** 0.1.32 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
 - **Landing page** (decisions 124, 126, 131, 136, and 141): Jinja templates in `site/` with one shared header, nav, and
   footer, served by Flask while you work and built to self-contained static pages (`site/app.py`). Hosted on GitHub
   Pages at https://endgame-labs.github.io/factoid/; `.github/workflows/pages.yml` builds and publishes it on every
