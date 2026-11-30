@@ -2,7 +2,7 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
-## Unreleased
+## 0.1.33 (2026-11-30)
 
 - **Context reaches every fact a document gives.** `context_entities()` links every fact from a document to what the
   document is about, but two kinds of fact missed the `context` link. Facts made from a structured document's cells
