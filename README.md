@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/art/factoid.dark.gif">
-    <img width="429" alt="A card-catalog drawer with three index cards rising out of it, each with a heading and lines of text." src="docs/art/factoid.light.gif">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Endgame-Labs/factoid/main/docs/art/factoid.dark.gif">
+    <img width="429" alt="A card-catalog drawer with three index cards rising out of it, each with a heading and lines of text." src="https://raw.githubusercontent.com/Endgame-Labs/factoid/main/docs/art/factoid.light.gif">
   </picture>
 </p>
 
