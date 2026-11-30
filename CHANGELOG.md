@@ -2,7 +2,7 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
-## Unreleased
+## 0.1.32 (2026-11-30)
 
 - **A retract undoes what the fact did.** Retracting a fact that had superseded, ended, or corrected another left the
   older fact retired, so nothing current was left. Now `fact.retract(reason)` and `--keep` bring back each fact that
