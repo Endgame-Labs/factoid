@@ -4,7 +4,9 @@ import json
 import re
 import threading
 
-from factoid import Entity, Fact, FactTrait, ProseDocument
+import pytest
+
+from factoid import Entity, Fact, FactTrait, ProseDocument, Skip
 
 
 class Company(Entity):
@@ -761,6 +763,178 @@ def test_an_end_closes_the_old_fact_at_the_new_one(make_app, fake):
     old = Fact.get(old.id)
     assert old.status == "ended" and old.valid_until.date().isoformat() == "2027-01-01"
     assert old.id in {h.fact.id for h in Fact.search("liability cap", as_of="2026-06-01T00:00:00Z")}
+
+
+@pytest.mark.parametrize("answer", ["supersedes", "ends", "corrects"])
+def test_retracting_a_fact_restores_what_it_superseded_ended_or_corrected(make_app, fake, answer):
+    app = build(make_app, fake)
+    _answer(fake, answer, "$2M", "$1M")
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    app.store.set_fields(old.id, valid_until="2027-03-01T00:00:00Z")  # the cap had an end date of its own
+    new = _cap(app, "Vega's liability to Orion is capped at $2M.", "2026-10-03T00:00:00Z", "b.txt").facts[0]
+    assert Fact.get(old.id).status != "current"
+    Fact.get(new.id).retract("b.txt was a draft")
+    old = Fact.get(old.id)
+    assert old.status == "current" and old.valid_until.date().isoformat() == "2027-03-01"
+    assert old.id in {h.fact.id for h in Fact.search("liability cap")}
+    assert any(e["type"] == "fact.restored" and new.id in e["data"] for e in app.store.events_for(old.id))
+
+
+def test_a_retracts_undo_runs_restore_and_its_hooks(make_app, fake, monkeypatch):
+    app = build(make_app, fake)
+    _answer(fake, "supersedes", "$2M", "$1M")
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    app.store.set_fields(old.id, valid_until="2027-03-01T00:00:00Z")
+    new = _cap(app, "Vega's liability to Orion is capped at $2M.", "2026-10-03T00:00:00Z", "b.txt").facts[0]
+    heard = []
+    monkeypatch.setattr(Fact, "after_restore", lambda self, reason="", result=None: heard.append(
+        (self.id, reason, self.status, self.valid_until.date().isoformat())), raising=False)
+    Fact.get(new.id).retract("b.txt was a draft")
+    assert heard == [(old.id, f"{new.id} was retracted", "current", "2027-03-01")]
+
+
+def test_a_before_restore_that_skips_keeps_the_fact_retired(make_app, fake, monkeypatch):
+    app = build(make_app, fake)
+    _answer(fake, "supersedes", "$2M", "$1M")
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    app.store.set_fields(old.id, valid_until="2027-03-01T00:00:00Z")
+    new = _cap(app, "Vega's liability to Orion is capped at $2M.", "2026-10-03T00:00:00Z", "b.txt").facts[0]
+    given = Fact.get(old.id).valid_until
+
+    def keep_retired(self, reason=""):
+        raise Skip
+
+    monkeypatch.setattr(Fact, "before_restore", keep_retired, raising=False)
+    Fact.get(new.id).retract("b.txt was a draft")
+    kept = Fact.get(old.id)
+    assert kept.status == "superseded" and kept.valid_until == given
+
+def test_retracting_a_superseded_fact_then_what_superseded_it_restores_the_first(make_app, fake):
+    app = build(make_app, fake)
+    one = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    two = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    _answer(fake, "supersedes", "$3M", "$2M")
+    three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-09-01T00:00:00Z", "c.txt").facts[0]
+    Fact.get(two.id).retract("b.txt was a draft")
+    assert Fact.get(one.id).status == "superseded"  # $3M still supersedes $2M, so nothing comes back yet
+    Fact.get(three.id).retract("c.txt was a draft")  # and a person's retract of $2M is never undone
+    assert [Fact.get(f.id).status for f in (one, two, three)] == ["current", "retracted", "retracted"]
+
+
+def test_retracting_two_facts_that_retired_each_other_finishes(make_app, fake):
+    app = build(make_app, fake)
+    one = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    Fact.get(one.id).supersede(Fact.get(three.id))
+    Fact.get(three.id).supersede(Fact.get(one.id))
+    Fact.get(one.id).restore()
+    Fact.get(three.id).retract("b.txt was a draft")
+    Fact.get(one.id).retract("a.txt was a draft")
+    assert [Fact.get(f.id).status for f in (one, three)] == ["retracted", "retracted"]
+
+
+def test_retracting_the_newest_of_three_restores_only_the_one_before_it(make_app, fake):
+    app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
+    one = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    two = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    _answer(fake, "supersedes", "$3M", "$2M")
+    three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-09-01T00:00:00Z", "c.txt").facts[0]
+    Fact.get(three.id).retract("c.txt was a draft")
+    assert [Fact.get(f.id).status for f in (one, two, three)] == ["superseded", "current", "retracted"]
+
+
+def test_a_fact_an_older_version_of_its_document_stated_stays_retired(make_app, fake):
+    app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
+    _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt")
+    raised = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    _answer(fake, "unrelated", "-", "-")
+    _cap(app, "Vega's liability to Orion is capped at $1.5M.", "2025-03-01T00:00:00Z", "a.txt")  # a.txt's new version
+    Fact.get(raised.id).retract("b.txt was a draft")
+    assert sorted(f.text for f in Fact.all(status="current")) == ["Vega's liability to Orion is capped at $1.5M."]
+
+
+@pytest.mark.parametrize("how", ["retract", "keep"])
+def test_a_retract_that_fails_partway_changes_nothing(make_app, fake, monkeypatch, how):
+    app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    raised = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    _answer(fake, "contradicts", "never", "$2M")
+    never = _cap(app, "Vega's liability to Orion was never capped at $2M.", "2025-07-01T00:00:00Z", "c.txt").facts[0]
+
+    def locked(fact_id, **fields):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(app.store, "set_fields", locked)  # the end date's write, after the status writes
+    with pytest.raises(RuntimeError):
+        if how == "keep":
+            app.settle_contradiction(raised.id, never.id, keep=never.id)
+        else:
+            Fact.get(raised.id).retract("b.txt was a draft")
+    assert [Fact.get(f.id).status for f in (old, raised, never)] == ["superseded", "contradicted", "contradicted"]
+
+
+def test_an_undo_keeps_the_end_date_when_an_older_factoid_recorded_none(make_app, fake):
+    app = build(make_app, fake)  # resolve: a $2M cap supersedes an older cap
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    raised = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    with app.store.tx() as db:  # a supersede an older Factoid recorded, with no previous end date
+        db.execute("update events set data = ? where subject = ? and type = 'fact.superseded'",
+                   (json.dumps({"by": raised.id}), old.id))
+    Fact.get(raised.id).retract("b.txt was a draft")
+    restored = Fact.get(old.id)
+    assert restored.status == "current" and restored.valid_until.date().isoformat() == "2025-06-01"
+
+
+def test_a_restored_fact_gets_the_end_date_its_document_gave_last(make_app, fake):
+    app = build(make_app, fake)
+
+    def extractor(prompt):  # the cap's own end date: 2027, or 2028 once its document says so
+        until = "2028-01-01T00:00:00Z" if "2028" in prompt else "2027-01-01T00:00:00Z"
+        return json.dumps({"facts": [
+            {"text": text, "passages": [int(n)], "valid_until": until if "$1M" in text else None,
+             "mentions": [{"name": "Vega", "kind": "company", "role": "subject"},
+                          {"name": "Orion", "kind": "company", "role": "about"}]}
+            for n, text in re.findall(r"^\[(\d+)\] (.+)$", prompt, re.M)]})
+
+    fake.generator = extractor
+    cap = "Vega's liability to Orion is capped at $1M."
+    old = _cap(app, cap, "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    _answer(fake, "supersedes", "$3M", "$1M")
+    Fact.get(_cap(app, cap.replace("$1M", "$3M"), "2025-06-01T00:00:00Z", "b.txt").facts[0].id).retract("a draft")
+    _answer(fake, "unrelated", "-", "-")
+    _cap(app, cap + "\n\nThe term was extended to 2028.", "2025-07-01T00:00:00Z", "a.txt")  # restates it
+    _answer(fake, "supersedes", "$5M", "$1M")
+    Fact.get(_cap(app, cap.replace("$1M", "$5M"), "2025-08-01T00:00:00Z", "c.txt").facts[0].id).retract("a draft")
+    restored = Fact.get(old.id)
+    assert restored.status == "current" and restored.valid_until.year == 2028
+
+
+@pytest.mark.parametrize("first", ["b.txt", "c.txt"])
+def test_a_fact_stays_retired_while_another_fact_holds_it(make_app, fake, first):
+    app = build(make_app, fake)
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    app.store.set_fields(old.id, valid_until="2027-03-01T00:00:00Z")
+    two = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-06-01T00:00:00Z", "c.txt").facts[0]
+    Fact.get(three.id).end(Fact.get(old.id))  # as when two documents are read at once, while $1M stood
+    holder, last = (two, three) if first == "b.txt" else (three, two)
+    Fact.get(holder.id).retract(f"{first} was a draft")
+    assert Fact.get(old.id).status == "ended"
+    Fact.get(last.id).retract("a draft")
+    old = Fact.get(old.id)
+    assert old.status == "current" and old.valid_until.date().isoformat() == "2027-03-01"
+
+
+def test_a_superseded_fact_still_holds_what_it_superseded(make_app, fake):
+    app = build(make_app, fake)
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    two = _cap(app, "Vega's liability to Orion is capped at $2M.", "2025-06-01T00:00:00Z", "b.txt").facts[0]
+    three = _cap(app, "Vega's liability to Orion is capped at $3M.", "2025-06-01T00:00:00Z", "c.txt").facts[0]
+    Fact.get(three.id).supersede(Fact.get(old.id))  # as when two documents are read at once, while $1M stood
+    _answer(fake, "supersedes", "$4M", "$3M")
+    four = _cap(app, "Vega's liability to Orion is capped at $4M.", "2025-09-01T00:00:00Z", "d.txt").facts[0]
+    Fact.get(two.id).retract("b.txt was a draft")
+    assert [Fact.get(f.id).status for f in (old, three, four)] == ["superseded", "superseded", "current"]
 
 
 def test_a_later_restatement_does_not_supersede(make_app, fake):

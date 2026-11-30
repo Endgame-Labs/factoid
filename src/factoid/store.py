@@ -2,7 +2,8 @@
 
 Current state is the source of truth. Each change also writes an event (`added`, `restated`, `superseded`, `ended`,
 `corrected`, `contradicted`, `settled`, `replaced`, `retracted`, `restored`, `revised`, `linked`, `merged`, or `split`),
-so a reader can see where a fact came from and how it changed. The log is not replayed.
+so a reader can see where a fact came from and how it changed. The log is not replayed, though a retract's undo
+reads a few of its events (`SPEC.md`, decision 151).
 
 `Store` keeps it in SQLite. `factoid.postgres.PostgresStore` keeps it in Postgres with the same methods. No other
 module writes SQL: every read and write the framework makes is a named method here. `query` and `one` stay for
@@ -108,6 +109,7 @@ class Store:
     def __init__(self, path: Path | None):
         self.path = path
         self._lock = threading.RLock()
+        self._depth = 0
         if path is None:
             self.db = sqlite3.connect(":memory:", check_same_thread=False)
         else:
@@ -137,16 +139,24 @@ class Store:
         """One write transaction. Yields a connection with `execute` and `executemany`, for this module only.
 
         It takes SQLite's write lock at the start (`begin immediate`), so a write that reads first (a fact's
-        created_at, an entity's aliases) sees no change from another process before it writes."""
+        created_at, an entity's aliases) sees no change from another process before it writes. A transaction opened
+        inside another is part of it: only the outer one commits, and a failure rolls back both when it leaves the outer
+        block."""
         with self._lock:
-            if not self.db.in_transaction:
+            outer = self._depth == 0
+            if outer and not self.db.in_transaction:  # a write sent through `query` has begun one already
                 self.db.execute("begin immediate")
+            self._depth += 1
             try:
                 yield self.db
-                self.db.commit()
+                if outer:
+                    self.db.commit()
             except BaseException:
-                self.db.rollback()
+                if outer:
+                    self.db.rollback()
                 raise
+            finally:
+                self._depth -= 1
 
     def query(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> list[Any]:
         """Rows for a read with `?` placeholders. Each row reads by column name (`row["id"]`) and turns into a dict."""
