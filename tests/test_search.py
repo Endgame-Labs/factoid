@@ -1,7 +1,28 @@
+import sqlite3
+
 import numpy as np
 import pytest
 
 from factoid.search import LocalIndex
+
+
+def test_local_index_file_from_before_rowids_were_shared_saves_and_searches_right(tmp_path):
+    path = tmp_path / "index.db"
+    with sqlite3.connect(path) as db:  # as 0.1.34 wrote it: full-text rows numbered apart from their rows
+        db.executescript("""create table rows (ns text, id text, text text, attrs text, vector blob,
+                            primary key (ns, id));
+                            create virtual table fts using fts5(ns unindexed, id unindexed, text);""")
+        texts = {"a": "Vega pays Orion", "b": "Orion ships parts", "c": "Vega leases"}
+        for id_ in "abc":
+            db.execute("insert into rows values ('facts', ?, ?, '{}', null)", (id_, texts[id_]))
+        for id_ in "bca":
+            db.execute("insert into fts values ('facts', ?, ?)", (id_, texts[id_]))
+    index = LocalIndex(path)
+    index.upsert("facts", [{"id": "a", "text": "Vega pays Lyra"}])
+    index.delete("facts", ["c"])
+    assert index.bm25("facts", "Orion", 10) == ["b"]
+    assert index.bm25("facts", "Lyra Vega", 10) == ["a"]
+    assert index.bm25("facts", "leases", 10) == []
 
 
 def test_local_index_search_after_saves_and_deletes_matches_a_fresh_load(tmp_path):

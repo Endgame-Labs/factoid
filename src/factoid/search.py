@@ -60,6 +60,7 @@ class Index:
 
 
 _FTS_WORD = __import__("re").compile(r"[A-Za-z0-9]+")
+_DELETE_FTS = "delete from fts where rowid = (select rowid from rows where ns = ? and id = ?)"
 
 
 class LocalIndex(Index):
@@ -78,6 +79,15 @@ class LocalIndex(Index):
                primary key (ns, id));
                create virtual table if not exists fts using fts5(ns unindexed, id unindexed, text);"""
         )
+        # A full-text row has its row's rowid, so a save finds it without reading every one. Older files are
+        # indexed again once.
+        if self.db.execute("pragma user_version").fetchone()[0] < 1:
+            self.db.executescript(
+                """begin immediate; drop table fts;
+                   create virtual table fts using fts5(ns unindexed, id unindexed, text);
+                   insert into fts (rowid, ns, id, text) select rowid, ns, id, text from rows;
+                   pragma user_version = 1; commit;"""
+            )
         self.db.commit()
         self._vectors: dict[str, _Vectors] = {}
 
@@ -88,10 +98,12 @@ class LocalIndex(Index):
                 vector = row.get("vector")
                 blob = np.asarray(vector, dtype=np.float32).tobytes() if vector is not None else None
                 attrs = json.dumps({k: v for k, v in row.items() if k not in ("id", "text", "vector")})
-                self.db.execute("insert or replace into rows values (?,?,?,?,?)",
-                                (namespace, row["id"], row.get("text", ""), attrs, blob))
-                self.db.execute("delete from fts where ns = ? and id = ?", (namespace, row["id"]))
-                self.db.execute("insert into fts values (?,?,?)", (namespace, row["id"], row.get("text", "")))
+                key = (namespace, row["id"])
+                self.db.execute(_DELETE_FTS, key)
+                rowid = self.db.execute("insert or replace into rows values (?,?,?,?,?)",
+                                        (*key, row.get("text", ""), attrs, blob)).lastrowid
+                self.db.execute("insert into fts (rowid, ns, id, text) values (?,?,?,?)",
+                                (rowid, *key, row.get("text", "")))
                 saved[row["id"]] = (blob, attrs)
             self.db.commit()
             if (cached := self._vectors.get(namespace)) is not None:
@@ -105,8 +117,8 @@ class LocalIndex(Index):
     def delete(self, namespace: str, ids: list[str]) -> None:
         with self._lock, self._dropped_on_error(namespace):
             for id_ in ids:
+                self.db.execute(_DELETE_FTS, (namespace, id_))
                 self.db.execute("delete from rows where ns = ? and id = ?", (namespace, id_))
-                self.db.execute("delete from fts where ns = ? and id = ?", (namespace, id_))
             self.db.commit()
             if (cached := self._vectors.get(namespace)) is not None:
                 cached.drop(ids)
