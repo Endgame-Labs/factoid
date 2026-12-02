@@ -181,10 +181,12 @@ class LocalIndex(Index):
             version = self.db.execute("pragma data_version").fetchone()[0]
             cached = self._vectors.get(namespace)
             if cached is None or cached.version != version:
-                rows = self.db.execute("select id, vector, attrs from rows where ns = ? and vector is not null",
-                                       (namespace,)).fetchall()
+                self._vectors.pop(namespace, None)  # the old vectors are let go before the new ones are read
+                found = self.db.execute("select id, vector, attrs from rows where ns = ? and vector is not null",
+                                        (namespace,))
                 cached = _Vectors(version)
-                cached.add([(r[0], np.frombuffer(r[1], dtype=np.float32), json.loads(r[2])) for r in rows])
+                while part := found.fetchmany(4096):  # a part at a time, so a load does not hold every vector twice
+                    cached.add([(r[0], np.frombuffer(r[1], dtype=np.float32), json.loads(r[2])) for r in part])
                 self._vectors[namespace] = cached
             query = np.asarray(vector, dtype=np.float32)
             query = query / (np.linalg.norm(query) or 1.0)

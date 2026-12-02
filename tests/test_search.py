@@ -95,3 +95,10 @@ def test_local_index_searched_and_saved_from_many_threads_matches_a_fresh_load(t
     queries = np.random.default_rng(9).standard_normal((10, 256)).tolist()
     fresh = LocalIndex(tmp_path / "index.db")
     assert [index.nearest("facts", q, 60) for q in queries] == [fresh.nearest("facts", q, 60) for q in queries]
+
+
+def test_local_index_loads_every_vector_of_a_namespace_larger_than_one_read(tmp_path):
+    rows = [{"id": f"r{i}", "text": "t", "vector": [1.0, i / 5000]} for i in range(5000)]
+    LocalIndex(tmp_path / "index.db").upsert("facts", rows)
+    found = LocalIndex(tmp_path / "index.db").nearest("facts", [0.0, 1.0], 5000)
+    assert found == [f"r{i}" for i in reversed(range(5000))]
