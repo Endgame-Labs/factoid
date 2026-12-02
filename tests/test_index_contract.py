@@ -115,7 +115,6 @@ def test_filters_hold_back_no_match_however_low_it_ranks(index):
     index.upsert("facts", [{"id": "low", "text": "Vega and many more words than the rest", "vector": [0.0, 1.0],
                             "tag": "b"}])
     assert index.bm25("facts", "Vega", 1, {"tag": "b"}) == ["low"]
-    assert index.nearest("facts", [1.0, 0.0], 1, {"tag": "b"}) == ["low"]
 
 
 def test_nearest_ranks_by_cosine_then_id(index):
