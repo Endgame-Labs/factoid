@@ -98,12 +98,13 @@ def test_filters_read_any_attribute_as_one_value_and_a_missing_one_as_null(index
     index.upsert("facts", [{"id": "c", "text": "Vega", "vector": [0.8, 0.2]}])
     index.nearest("facts", [1.0, 0.0], 3)
     index.upsert("facts", [
-        {"id": "a", "text": "Vega", "vector": [1.0, 0.0], "meta": {"x": 1}, 'say "hi"': "yes", "pairs": [[1, 2]]},
+        {"id": "a", "text": "Vega", "vector": [1.0, 0.0], "meta": {"x": 1, "y": 2.0}, 'say "hi"': "yes",
+         "pairs": [[1, 2]]},
         {"id": "b", "text": "Vega", "vector": [0.9, 0.1], "meta": None, "pairs": [[3]]},
     ])
     for search in (lambda f: index.bm25("facts", "Vega", 10, f), lambda f: index.nearest("facts", [1.0, 0.0], 10, f)):
         assert set(search(None)) == {"a", "b", "c"}
-        assert search({"meta": {"x": 1}}) == ["a"]  # a dict is one value
+        assert search({"meta": {"y": 2, "x": 1}}) == ["a"]  # a dict is one value, whatever its keys' order
         assert search({"meta": 1}) == []
         assert set(search({"meta": None})) == {"b", "c"}  # a missing key reads as null
         assert search({'say "hi"': "yes"}) == ["a"]

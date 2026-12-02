@@ -178,17 +178,26 @@ class LocalIndex(Index):
         if not words:
             return []
         query = " OR ".join(f'"{w}"' for w in words)
-        where, params = _where(filters)
+        rest = {key: want for key, want in (filters or {}).items() if not _plain(want)}  # read row by row, best first
+        where, params = _where({key: want for key, want in (filters or {}).items() if key not in rest})
         with self._lock:
             self._numbered()
             if not filters:  # the full-text rows hold the ids, so no row is read
                 return [id_ for (id_,) in self.db.execute(
-                    "select id from fts where ns = ? and fts match ? order by bm25(fts) limit ?", (namespace, query, top_k))]
-            rows = self.db.execute(
+                    "select id from fts where ns = ? and fts match ? order by bm25(fts) limit ?",
+                    (namespace, query, top_k))]
+            found = self.db.execute(
                 # a cross join reads the matches once, outside: inside, bm25 counts every word's rows per row
-                "select rows.id from fts cross join rows on rows.rowid = fts.rowid where rows.ns = ? and fts match ?"
-                + where + " order by bm25(fts) limit ?", (namespace, query, *params, top_k)).fetchall()
-        return [id_ for (id_,) in rows]
+                "select rows.id, rows.attrs from fts cross join rows on rows.rowid = fts.rowid where rows.ns = ? and "
+                "fts match ?" + where + " order by bm25(fts)" + ("" if rest else " limit ?"),
+                (namespace, query, *params, *([] if rest else [top_k])))
+            out: list[str] = []
+            for id_, attrs in found:
+                if len(out) == top_k:
+                    break
+                if _passes(json.loads(attrs), rest):
+                    out.append(id_)
+        return out
 
     def nearest(self, namespace: str, vector: list[float], top_k: int,
                 filters: dict[str, Any] | None = None) -> list[str]:
@@ -279,10 +288,12 @@ class _Vectors:
         limit = len(self.ids) / 12
         best: list[Any] | None = None
         for key, want in filters.items():
+            if not _plain(want):  # read row by row
+                continue
             sets: list[Any] = []
             count = 0
             for w in _listed(want):
-                if not isinstance(w, (str, int, float)) or count > limit:  # None and dicts are read row by row
+                if count > limit:
                     break
                 sets.append(self.having.get((key, w), ()))
                 count += len(sets[-1])
@@ -323,16 +334,21 @@ def _passes(attrs: dict[str, Any], filters: dict[str, Any]) -> bool:
     return True
 
 
-def _where(filters: dict[str, Any] | None) -> tuple[str, list[Any]]:
-    """Filters as SQL on `rows.attrs`, read as `_passes` reads them."""
+def _plain(want: Any) -> bool:
+    """Whether every wanted value is a string or a number, which a filter can look up as it is. None also finds a
+    missing key, and a dict or a list is compared whole, so those are read row by row with `_passes`."""
+    return all(isinstance(w, (str, int, float)) for w in _listed(want))
+
+
+def _where(filters: dict[str, Any]) -> tuple[str, list[Any]]:
+    """Plain filters as SQL on `rows.attrs`, read as `_passes` reads them: a list holds values, and a dict or a list
+    inside one is not a value a plain filter wants."""
     sql, params = "", []
-    for key, want in (filters or {}).items():
-        wanted = _listed(want)
-        sql += (" and (exists (select 1 from json_each(rows.attrs) a, json_each(iif(a.type = 'array', a.value,"
-                " json_array(a.value))) e where a.key = ? and (e.value in (select value from json_each(?))"
-                " or (? and e.value is null))) or (? and not exists (select 1 from json_each(rows.attrs) a"
-                " where a.key = ?)))")
-        params += [key, json.dumps(wanted), None in wanted, None in wanted, key]
+    for key, want in filters.items():
+        sql += (" and exists (select 1 from json_each(rows.attrs) a, json_each(iif(a.type = 'array', a.value,"
+                " json_array(a.value))) e where a.key = ? and e.type not in ('object', 'array')"
+                " and e.value in (select value from json_each(?)))")
+        params += [key, json.dumps(_listed(want))]
     return sql, params
 
 
