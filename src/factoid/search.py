@@ -181,6 +181,9 @@ class LocalIndex(Index):
         where, params = _where(filters)
         with self._lock:
             self._numbered()
+            if not filters:  # the full-text rows hold the ids, so no row is read
+                return [id_ for (id_,) in self.db.execute(
+                    "select id from fts where ns = ? and fts match ? order by bm25(fts) limit ?", (namespace, query, top_k))]
             rows = self.db.execute(
                 # a cross join reads the matches once, outside: inside, bm25 counts every word's rows per row
                 "select rows.id from fts cross join rows on rows.rowid = fts.rowid where rows.ns = ? and fts match ?"
