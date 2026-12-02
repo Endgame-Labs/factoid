@@ -60,12 +60,15 @@ class Index:
 
 
 _FTS_WORD = __import__("re").compile(r"[A-Za-z0-9]+")
+_DELETE_FTS = "delete from fts where rowid = (select rowid from rows where ns = ? and id = ?)"
+_FTS = "create virtual table if not exists fts using fts5(ns unindexed, id unindexed, text)"
 
 
 class LocalIndex(Index):
     """An index in a SQLite file: FTS5 for BM25, and exact cosine search over stored vectors."""
 
     def __init__(self, path: Path | None):
+        self.path = path
         self._lock = threading.RLock()
         if path is None:
             self.db = sqlite3.connect(":memory:", check_same_thread=False)
@@ -73,25 +76,63 @@ class LocalIndex(Index):
             path.parent.mkdir(parents=True, exist_ok=True)
             self.db = sqlite3.connect(path, check_same_thread=False)
             self.db.execute("pragma journal_mode=wal")
+        made = not self.db.execute("select 1 from sqlite_master where name = 'rows'").fetchone()
         self.db.executescript(
-            """create table if not exists rows (ns text, id text, text text, attrs text, vector blob,
+            f"""create table if not exists rows (ns text, id text, text text, attrs text, vector blob,
                primary key (ns, id));
-               create virtual table if not exists fts using fts5(ns unindexed, id unindexed, text);"""
+               {_FTS};"""
         )
+        if made:
+            self.db.execute("pragma user_version = 1")
         self.db.commit()
         self._vectors: dict[str, _Vectors] = {}
+        self._checked: int | None = None
+        self._numbered()
+
+    def _numbered(self) -> None:
+        """Index the full text again when its rows do not have their rows' rowids: in a file from before they did, or
+        after an older version wrote to it, since it numbers them on its own and leaves the two tables' highest rowids
+        apart. Checked again only after another connection writes."""
+        version = self.db.execute("pragma data_version").fetchone()[0]
+        if version == self._checked:
+            return
+        alike = ("select (select max(rowid) from rows) is (select max(rowid) from fts) "
+                 "and (select user_version from pragma_user_version) >= 1")
+        if not self.db.execute(alike).fetchone()[0]:
+            self.db.execute("pragma busy_timeout = 600000")  # another process may be indexing it: wait for it
+            try:
+                self.db.execute("begin immediate")
+                if not self.db.execute(alike).fetchone()[0]:
+                    self.db.execute("drop table fts")
+                    self.db.execute(_FTS)
+                    self.db.execute("insert into fts (rowid, ns, id, text) select rowid, ns, id, text from rows")
+                    self.db.execute("pragma user_version = 1")
+                self.db.commit()
+            except sqlite3.OperationalError as err:
+                self.db.rollback()
+                if err.sqlite_errorcode == sqlite3.SQLITE_READONLY:
+                    raise PermissionError(f"The search index {self.path} was written by an older Factoid, and "
+                                          "its full text must be indexed again. Open it once where it can be "
+                                          "written.") from err
+                raise
+            finally:
+                self.db.execute("pragma busy_timeout = 5000")
+        self._checked = version
 
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
         with self._lock, self._dropped_on_error(namespace):
+            self._numbered()
             saved: dict[str, tuple[bytes | None, str]] = {}
             for row in rows:
                 vector = row.get("vector")
                 blob = np.asarray(vector, dtype=np.float32).tobytes() if vector is not None else None
                 attrs = json.dumps({k: v for k, v in row.items() if k not in ("id", "text", "vector")})
-                self.db.execute("insert or replace into rows values (?,?,?,?,?)",
-                                (namespace, row["id"], row.get("text", ""), attrs, blob))
-                self.db.execute("delete from fts where ns = ? and id = ?", (namespace, row["id"]))
-                self.db.execute("insert into fts values (?,?,?)", (namespace, row["id"], row.get("text", "")))
+                key = (namespace, row["id"])
+                self.db.execute(_DELETE_FTS, key)
+                rowid = self.db.execute("insert or replace into rows values (?,?,?,?,?)",
+                                        (*key, row.get("text", ""), attrs, blob)).lastrowid
+                self.db.execute("insert into fts (rowid, ns, id, text) values (?,?,?,?)",
+                                (rowid, *key, row.get("text", "")))
                 saved[row["id"]] = (blob, attrs)
             self.db.commit()
             if (cached := self._vectors.get(namespace)) is not None:
@@ -104,9 +145,10 @@ class LocalIndex(Index):
 
     def delete(self, namespace: str, ids: list[str]) -> None:
         with self._lock, self._dropped_on_error(namespace):
+            self._numbered()
             for id_ in ids:
+                self.db.execute(_DELETE_FTS, (namespace, id_))
                 self.db.execute("delete from rows where ns = ? and id = ?", (namespace, id_))
-                self.db.execute("delete from fts where ns = ? and id = ?", (namespace, id_))
             self.db.commit()
             if (cached := self._vectors.get(namespace)) is not None:
                 cached.drop(ids)
@@ -131,37 +173,31 @@ class LocalIndex(Index):
                 out.update({id_: np.frombuffer(blob, dtype=np.float32).tolist() for id_, blob in rows})
         return out
 
-    def _passes(self, attrs: dict[str, Any], filters: dict[str, Any] | None) -> bool:
-        if not filters:
-            return True
-        for key, want in filters.items():
-            have = attrs.get(key)
-            if isinstance(want, (list, tuple, set)):
-                if isinstance(have, list):
-                    if not set(have) & set(want):
-                        return False
-                elif have not in want:
-                    return False
-            elif isinstance(have, list):
-                if want not in have:
-                    return False
-            elif have != want:
-                return False
-        return True
-
     def bm25(self, namespace: str, text: str, top_k: int, filters: dict[str, Any] | None = None) -> list[str]:
         words = _FTS_WORD.findall(text)
         if not words:
             return []
         query = " OR ".join(f'"{w}"' for w in words)
+        rest = {key: want for key, want in (filters or {}).items() if not _plain(want)}  # read row by row, best first
+        where, params = _where({key: want for key, want in (filters or {}).items() if key not in rest})
         with self._lock:
-            rows = self.db.execute(
-                "select fts.id, rows.attrs from fts join rows on rows.ns = fts.ns and rows.id = fts.id "
-                "where fts.ns = ? and fts match ? order by bm25(fts) limit ?",
-                (namespace, query, top_k * 5 if filters else top_k),
-            ).fetchall()
-        out = [id_ for id_, attrs in rows if self._passes(json.loads(attrs), filters)]
-        return out[:top_k]
+            self._numbered()
+            if not filters:  # the full-text rows hold the ids, so no row is read
+                return [id_ for (id_,) in self.db.execute(
+                    "select id from fts where ns = ? and fts match ? order by bm25(fts) limit ?",
+                    (namespace, query, top_k))]
+            found = self.db.execute(
+                # a cross join reads the matches once, outside: inside, bm25 counts every word's rows per row
+                "select rows.id, rows.attrs from fts cross join rows on rows.rowid = fts.rowid where rows.ns = ? and "
+                "fts match ?" + where + " order by bm25(fts)" + ("" if rest else " limit ?"),
+                (namespace, query, *params, *([] if rest else [top_k])))
+            out: list[str] = []
+            for id_, attrs in found:
+                if len(out) == top_k:
+                    break
+                if _passes(json.loads(attrs), rest):
+                    out.append(id_)
+        return out
 
     def nearest(self, namespace: str, vector: list[float], top_k: int,
                 filters: dict[str, Any] | None = None) -> list[str]:
@@ -170,38 +206,48 @@ class LocalIndex(Index):
             version = self.db.execute("pragma data_version").fetchone()[0]
             cached = self._vectors.get(namespace)
             if cached is None or cached.version != version:
-                rows = self.db.execute("select id, vector, attrs from rows where ns = ? and vector is not null",
-                                       (namespace,)).fetchall()
+                self._vectors.pop(namespace, None)  # the old vectors are let go before the new ones are read
+                found = self.db.execute("select id, vector, attrs from rows where ns = ? and vector is not null",
+                                        (namespace,))
                 cached = _Vectors(version)
-                cached.add([(r[0], np.frombuffer(r[1], dtype=np.float32), json.loads(r[2])) for r in rows])
+                while part := found.fetchmany(4096):  # a part at a time, so a load does not hold every vector twice
+                    cached.add([(r[0], np.frombuffer(r[1], dtype=np.float32), json.loads(r[2])) for r in part])
                 self._vectors[namespace] = cached
-            if not cached.ids:
+            held = len(cached.ids)
+            if not held:
                 return []
-            top_k = max(top_k, 1)  # as it always gave: at least one row
             query = np.asarray(vector, dtype=np.float32)
             query = query / (np.linalg.norm(query) or 1.0)
-            scores = cached.matrix[:len(cached.ids)] @ query
+            found = cached.few(filters) if filters else None
+            if found is not None:  # the few rows that pass are copied out and scored alone
+                rows = np.sort(np.fromiter((cached.at[id_] for id_ in found), dtype=np.intp, count=len(found)))
+                scores, filters = cached.matrix[rows] @ query, None
+            else:  # every row is scored where it sits, and the best are checked in order
+                rows, scores = np.arange(held), cached.matrix[:held] @ query
+            top_k = max(top_k, 1)  # as it always gave: at least one row
             picked: list[int] = []
             for i in np.argsort(-scores):
                 if len(picked) >= top_k and scores[i] < scores[picked[top_k - 1]] - 1e-4:
                     break
-                if self._passes(cached.attrs[cached.ids[i]], filters):
+                if not filters or _passes(cached.attrs[cached.ids[i]], filters):
                     picked.append(i)
             # BLAS rounds a row's score by where the row sits, so near ties are scored again row by row, then by id
-            exact = np.einsum("ij,j->i", cached.matrix[picked], query)
-            ranked = sorted(zip(exact.tolist(), (cached.ids[i] for i in picked)), key=lambda p: (-p[0], p[1]))
+            exact = np.einsum("ij,j->i", cached.matrix[rows[picked]], query)
+            ranked = sorted(zip(exact.tolist(), (cached.ids[r] for r in rows[picked])), key=lambda p: (-p[0], p[1]))
         return [id_ for _, id_ in ranked[:top_k]]
 
 
 class _Vectors:
     """One namespace's stored vectors, normalized, in a matrix with room to grow, so a save need not load them all
-    again. Row order is not the database's: a dropped row takes the last row's place."""
+    again, and the rows that have each attribute value, so a filter need not read every row. Row order is not the
+    database's: a dropped row takes the last row's place."""
 
     def __init__(self, version: int):
         self.version = version
         self.ids: list[str] = []
         self.at: dict[str, int] = {}
         self.attrs: dict[str, dict[str, Any]] = {}
+        self.having: dict[tuple[str, Any], set[str]] = {}  # each attribute value, with the rows that have it
         self.matrix = np.empty((0, 0), dtype=np.float32)
 
     def add(self, rows: list[tuple[str, np.ndarray, dict[str, Any]]]) -> None:
@@ -221,6 +267,8 @@ class _Vectors:
             self.at[id_] = len(self.ids)
             self.ids.append(id_)
             self.attrs[id_] = attrs
+            for value in _values(attrs):
+                self.having.setdefault(value, set()).add(id_)
 
     def drop(self, ids: list[str]) -> None:
         for id_ in ids:
@@ -231,7 +279,77 @@ class _Vectors:
             if last != id_:
                 self.matrix[i] = self.matrix[len(self.ids)]
                 self.ids[i], self.at[last] = last, i
-            del self.attrs[id_]
+            for value in _values(self.attrs.pop(id_)):
+                self.having[value].discard(id_)
+
+    def few(self, filters: dict[str, Any]) -> set[str] | None:
+        """The ids of the rows that pass the filters, when the rows that have one key's wanted values are no more than
+        a thirteenth of all rows. Otherwise None: scoring every row in place and checking the best is then faster."""
+        limit = len(self.ids) / 13  # where copying the rows out and scoring every row cost the same at 150,000
+        best: list[Any] | None = None
+        for key, want in filters.items():
+            if not _plain(want):  # read row by row
+                continue
+            sets: list[Any] = []
+            count = 0
+            for w in _listed(want):
+                if count > limit:
+                    break
+                sets.append(self.having.get((key, w), ()))
+                count += len(sets[-1])
+            else:
+                if count <= limit and (best is None or count < sum(map(len, best))):
+                    best = sets
+        if best is None:
+            return None
+        found = set().union(*best)
+        return found if len(filters) == 1 else {id_ for id_ in found if _passes(self.attrs[id_], filters)}
+
+
+def _listed(value: Any) -> list[Any]:
+    return list(value) if isinstance(value, (list, tuple, set)) else [value]
+
+
+def _values(attrs: dict[str, Any]) -> Iterator[tuple[str, Any]]:
+    """Each attribute value a filter can look up by hash: a string or a number, alone or in a list."""
+    return ((key, v) for key, value in attrs.items() for v in _listed(value) if isinstance(v, (str, int, float)))
+
+
+def _passes(attrs: dict[str, Any], filters: dict[str, Any]) -> bool:
+    """A row passes when, for each key, any of its values (one, or a list) is one of the wanted values (one, or a
+    list). A missing key reads as None."""
+    for key, want in filters.items():
+        have = attrs.get(key)
+        if isinstance(want, (list, tuple, set)):
+            if isinstance(have, list):
+                if not set(have) & set(want):
+                    return False
+            elif have not in want:
+                return False
+        elif isinstance(have, list):
+            if want not in have:
+                return False
+        elif have != want:
+            return False
+    return True
+
+
+def _plain(want: Any) -> bool:
+    """Whether every wanted value is a string or a number, which a filter can look up as it is. None also finds a
+    missing key, and a dict or a list is compared whole, so those are read row by row with `_passes`."""
+    return all(isinstance(w, (str, int, float)) for w in _listed(want))
+
+
+def _where(filters: dict[str, Any]) -> tuple[str, list[Any]]:
+    """Plain filters as SQL on `rows.attrs`, read as `_passes` reads them: a list holds values, and a dict or a list
+    inside one is not a value a plain filter wants."""
+    sql, params = "", []
+    for key, want in filters.items():
+        sql += (" and exists (select 1 from json_each(rows.attrs) a, json_each(iif(a.type = 'array', a.value,"
+                " json_array(a.value))) e where a.key = ? and e.type not in ('object', 'array')"
+                " and e.value in (select value from json_each(?)))")
+        params += [key, json.dumps(_listed(want))]
+    return sql, params
 
 
 #: Attributes the index stores as lists, which filter by membership.

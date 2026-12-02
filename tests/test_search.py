@@ -1,7 +1,88 @@
+import sqlite3
+
 import numpy as np
 import pytest
 
 from factoid.search import LocalIndex
+
+
+def _older_file(path):
+    with sqlite3.connect(path) as db:  # as 0.1.34 wrote it: full-text rows numbered apart from their rows
+        db.executescript("""pragma journal_mode=wal;
+                            create table rows (ns text, id text, text text, attrs text, vector blob,
+                            primary key (ns, id));
+                            create virtual table fts using fts5(ns unindexed, id unindexed, text);""")
+        texts = {"a": "Vega pays Orion", "b": "Orion ships parts", "c": "Vega leases"}
+        for id_ in "abc":
+            db.execute("insert into rows values ('facts', ?, ?, '{}', null)", (id_, texts[id_]))
+        for id_ in "bca":
+            db.execute("insert into fts values ('facts', ?, ?)", (id_, texts[id_]))
+    return path
+
+
+def test_local_index_file_from_before_rowids_were_shared_saves_and_searches_right(tmp_path):
+    index = LocalIndex(_older_file(tmp_path / "index.db"))
+    index.upsert("facts", [{"id": "a", "text": "Vega pays Lyra"}])
+    index.delete("facts", ["c"])
+    assert index.bm25("facts", "Orion", 10) == ["b"]
+    assert index.bm25("facts", "Lyra Vega", 10) == ["a"]
+    assert index.bm25("facts", "leases", 10) == []
+
+
+def _read_only(monkeypatch):
+    connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda path, **kw: connect(f"file:{path}?mode=ro", uri=True, **kw))
+
+
+def test_local_index_older_file_opened_read_only_says_to_open_it_where_it_can_be_written(tmp_path, monkeypatch):
+    path = _older_file(tmp_path / "index.db")
+    _read_only(monkeypatch)
+    with pytest.raises(PermissionError, match="Open it once where it can be written"):
+        LocalIndex(path)
+
+
+def test_local_index_does_not_index_a_new_file_again(tmp_path, monkeypatch):
+    connect, statements = sqlite3.connect, []
+
+    def connect_and_trace(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        db.set_trace_callback(statements.append)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", connect_and_trace)
+    LocalIndex(tmp_path / "index.db")
+    assert "begin immediate" not in statements
+
+
+def test_local_index_file_this_version_made_opens_read_only(tmp_path, monkeypatch):
+    LocalIndex(tmp_path / "index.db").upsert("facts", [{"id": "a", "text": "Vega pays Orion"}])
+    _read_only(monkeypatch)
+    assert LocalIndex(tmp_path / "index.db").bm25("facts", "Vega", 3) == ["a"]
+
+
+def test_local_index_opened_twice_at_once_indexes_an_older_file_once(tmp_path, monkeypatch):
+    path, connect, other = _older_file(tmp_path / "index.db"), sqlite3.connect, []
+
+    def connect_and_let_another_open_first(*args, **kwargs):
+        monkeypatch.setattr(sqlite3, "connect", connect)
+        db = connect(*args, **kwargs)
+        db.set_trace_callback(lambda sql: sql == "begin immediate" and other.append(LocalIndex(path)))
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", connect_and_let_another_open_first)
+    index = LocalIndex(path)
+    assert other and index.db.total_changes == 0  # the other open indexed the file, so this one changed nothing
+    assert set(index.bm25("facts", "Orion", 10)) == {"a", "b"}
+
+
+def test_local_index_indexes_again_a_file_an_older_version_writes_to_while_it_is_open(tmp_path):
+    index = LocalIndex(tmp_path / "index.db")
+    index.upsert("facts", [{"id": "a", "text": "Vega pays Orion"}, {"id": "b", "text": "Orion ships"}])
+    with sqlite3.connect(tmp_path / "index.db") as db:  # 0.1.34 saves b again, and numbers its full-text row itself
+        db.execute("insert or replace into rows values ('facts', 'b', 'Orion ships crates', '{}', null)")
+        db.execute("delete from fts where ns = 'facts' and id = 'b'")
+        db.execute("insert into fts values ('facts', 'b', 'Orion ships crates')")
+    assert index.bm25("facts", "crates", 10, {"x": None}) == ["b"]  # a filter reads the rows by rowid
 
 
 def test_local_index_search_after_saves_and_deletes_matches_a_fresh_load(tmp_path):
@@ -74,3 +155,10 @@ def test_local_index_searched_and_saved_from_many_threads_matches_a_fresh_load(t
     queries = np.random.default_rng(9).standard_normal((10, 256)).tolist()
     fresh = LocalIndex(tmp_path / "index.db")
     assert [index.nearest("facts", q, 60) for q in queries] == [fresh.nearest("facts", q, 60) for q in queries]
+
+
+def test_local_index_loads_every_vector_of_a_namespace_larger_than_one_read(tmp_path):
+    rows = [{"id": f"r{i}", "text": "t", "vector": [1.0, i / 5000]} for i in range(5000)]
+    LocalIndex(tmp_path / "index.db").upsert("facts", rows)
+    found = LocalIndex(tmp_path / "index.db").nearest("facts", [0.0, 1.0], 5000)
+    assert found == [f"r{i}" for i in reversed(range(5000))]
