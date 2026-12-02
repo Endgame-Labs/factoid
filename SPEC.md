@@ -2096,5 +2096,5 @@ All dates are 2026-11-13 unless noted.
      sent twice agrees to at least 0.99987. In one of five searches, two facts 0.001 apart in cosine to the query trade
      places, so the 7th of 8 hits is the other one. A call cache made before this misses once on these requests, since a
      batch is a new request. A reply with fewer vectors than texts raises `ModelError`, since pairing vectors with facts
-     would drop the rest.
+     would drop the rest, and is not cached, so the next run asks again.
 

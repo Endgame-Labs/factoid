@@ -7,7 +7,7 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 - **A structured save embeds its new cell facts in one call.** Saving 100 new cell facts makes 2 embedding requests,
   not 100, and on a 20-row table it took 2.1 s instead of 24.5 s. The stored facts are the same. A call cache made by
   an older Factoid misses once on these requests, since a batch is a new request. An embedding reply with fewer vectors
-  than texts now raises `ModelError` instead of dropping facts or failing with an `IndexError`.
+  than texts now raises `ModelError` instead of dropping facts or failing with an `IndexError`, and is not cached.
 
 ## 0.1.34 (2026-11-30)
 
