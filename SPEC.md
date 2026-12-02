@@ -943,6 +943,18 @@ assignment a provider cannot serve, before any call: TypeSafe serves `choose`; F
   up with the truth.
 - The SQLite file lives in a git-ignored folder in the project, unless `settings.py` points elsewhere.
 
+**Proposed** (Dustin Larimer, 2026-12-02): **the local index costs about the same per save and per filtered vector
+search however many rows it holds** (decision 153).
+
+- Each full-text row has the rowid of its row, so a save or delete finds it without reading every row. A file from an
+  older version is indexed again once, when it is opened.
+- Filters apply before ranking. BM25 checks them in its query, so only the matches that pass are ranked, and a filter
+  never cuts the results below `top_k`. Vector search keeps, with the vectors, the rows that have each attribute
+  value, and scores only the rows that pass.
+- Two costs still grow with the index. A search with no filter scores every vector, and BM25 visits every row that
+  holds a query word, since FTS5 counts each word's rows to rank. A write from another connection makes the next
+  vector search load every vector again; it loads them a part at a time.
+
 **Decided** (Kyle, 2026-11-14): writing to SQLite.
 
 - SQLite allows one writer at a time. In v1, model calls run in parallel, and every save goes through a single writer in
@@ -1159,7 +1171,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   exact vector search. `Turbopuffer` is built and used when set, and is optional. Decision 23 said a project needs
   turbopuffer; the local index replaced that, so tests and small projects work without it. It keeps each namespace's
   vectors in memory and updates them on every save and delete; a write from another connection (SQLite's
-  `data_version`) makes the next search load them again (decision 146).
+  `data_version`) makes the next search load them again (decision 146). Saves find a full-text row by rowid, and both
+  searches filter before they rank (decision 153).
 - **`Nli`** is in the default chain but no NLI model is wired up yet. With none set, it is skipped: `factoid eval`
   prints how many facts it skipped and `scorecard.json` has `skipped_fact_evals`. So the working default chain is
   `DecisionFloors`. The README marks it planned, and its Quickstart compares `none` and `decision_floors`.
@@ -2078,4 +2091,23 @@ All dates are 2026-11-13 unless noted.
      and how often a fact that links no entity, now compared with stored facts about other things, supersedes or
      contradicts one of them. Kyle also decided that a `before_restore` that raises `Skip` keeps a fact retired on a
      withdrawal's undo too, as on a retract's.
+153. Proposed (Dustin Larimer, 2026-12-02): `LocalIndex` costs about the same per save and per filtered vector search
+     however many rows it holds ("Storage and dependencies"). Measured with made-up 4096-wide vectors on a shared
+     4-core machine, at 5,000, 50,000, and 150,000 facts. A save deleted its old full-text row by namespace and id,
+     which FTS5 cannot index, so it read every row: 25 ms a save at 150,000. Each full-text row now has its row's
+     rowid, and a save takes 0.5 to 1.2 ms at every size. An older file is indexed again once when opened: 1.8 s at
+     150,000. BM25 ranked five times `top_k` matches and then filtered them, so a filter could return fewer than
+     `top_k`; it now filters in its query, and joins rows by rowid instead of by namespace and id. Vector search sorted
+     every row and filtered in a Python loop; it now keeps the rows that have each attribute value with the vectors,
+     and scores only the rows that pass, or every row when more than an eighth pass. A search filtered to one
+     document, as ingest runs for each fact, went from 0.022 s to 0.004 s at 5,000, 0.32 s to 0.047 s at 50,000, and
+     0.60 s to 0.13 s at 150,000, nearly all of it now BM25. On 792 searches at each size, after the same saves and
+     deletes, with and without filters, the ids and fused scores matched 0.1.34's read with no BM25 window. With its
+     window, 0.1.34 returned fewer than `top_k` in 46 of 198 filtered BM25 searches, and those now return its ids
+     first, then more. A load read every vector before it filled the matrix, and a reload held the old matrix too;
+     it now reads 4,096 rows at a time and lets the old vectors go first, so a reload's peak memory at 150,000 went
+     from 10 GB to 4.6 GB, and the first save after a load no longer copies the matrix (1.5 s). Left for later: a
+     write from another connection still reloads every vector (8 s at 150,000), because the file keeps no record of
+     what changed, and the lock is held for a whole search. A search with no filter still scores every vector, and
+     BM25 still visits every row that holds a query word.
 
