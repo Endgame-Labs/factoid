@@ -359,7 +359,8 @@ class Fact(Registered, ModelCalls):
             wording = getattr(type(self.document), "repair_prompt", None) or wording
             guidance.insert(0, str(getattr(type(self.document), "repair_guidance", "")).strip())
         trim = any(name.endswith(".grounded") for name in result.failed)  # says more than its passages
-        prompt = render(wording, fact=self, failed=result.failed, split=split, trim=trim,
+        secret = any(name.endswith(".no_secret") for name in result.failed)
+        prompt = render(wording, fact=self, failed=result.failed, split=split, trim=trim, secret=secret,
                         passages=[q.text for q in self.quotes], document=document,
                         guidance="\n".join(g for g in guidance if g))
         raw = self.generate(prompt, json_mode=True, step="repair")

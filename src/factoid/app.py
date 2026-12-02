@@ -579,11 +579,12 @@ class Factoid:
                 ok = second is SKIPPED or (second.passed and not (polish and any(
                     second.scores.get(n, 0.0) <= result.scores.get(n, 0.0)
                     for n in result.short)))
-                attempts.append({"text": candidate.text, "failed": [] if second is SKIPPED else
-                                 second.failed or [f"short: {n}" for n in second.short]})
+                failed = [] if second is SKIPPED else second.failed or [f"short: {n}" for n in second.short]
+                # A sentence that gave a secret's value is not kept anywhere, not even as a record of the repair.
+                attempts.append({"text": None if _gives_secret(failed) else candidate.text, "failed": failed})
                 if second is not SKIPPED:
                     self._record(candidate, second)
-                candidate.scores["repaired_from"] = fact.text
+                candidate.scores["repaired_from"] = None if _gives_secret(result.failed) else fact.text
                 repaired.append((candidate, ok))
             # A failed fact keeps the repaired sentences that pass. A passing fact takes its repair only when every
             # sentence improves on it, so a split never drops part of a fact that was good enough.
@@ -1379,6 +1380,10 @@ def _since(value: str) -> str:
     if value[:-1].isdigit() and value[-1] in units:
         return format_datetime(now() - timedelta(**{units[value[-1]]: int(value[:-1])}))
     return format_datetime(parse_datetime(value))
+
+
+def _gives_secret(failed: list[str]) -> bool:
+    return any(name.endswith(".no_secret") for name in failed)
 
 
 def _cosine(a: list[float], b: list[float]) -> float:

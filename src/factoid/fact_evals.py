@@ -79,6 +79,7 @@ DEFAULT_FLOORS: dict[str, float] = {
     "atomic": 0.25,
     "useful": 0.45,
     "distinct": 0.2,  # dropping a fact as a repeat needs the same confidence as a duplicate in resolve
+    "no_secret": 0.5,
 }
 
 #: Starting targets: a passing fact below its target gets one repair, and keeps its old wording if the repair misses.
@@ -141,6 +142,15 @@ QUESTIONS: dict[str, Noul] = {
         true="It states something no listed fact states.",
         false="A listed fact already states the same claim.",
     ),
+    "no_secret": Noul(
+        "Does the fact leave out the value of every secret that lets someone in or act as someone: a password, "
+        "passcode, PIN, one-time code, API key, access token, signing secret, or the secret part of a link, such as "
+        "the value after pwd= or token=? Saying that a secret exists, was sent, or was changed, without its value, is "
+        "fine. A meeting id, a phone number, a conference id, a username, an email address, a network name, and a "
+        "link with no secret in it are not secrets.",
+        true="The fact gives no secret's value.",
+        false="The fact gives the value of a secret.",
+    ),
 }
 
 
@@ -175,8 +185,9 @@ class DecisionFloors(FactEval):
     model_floors: ClassVar[dict[str, dict[str, float]]] = MODEL_FLOORS
     model_targets: ClassVar[dict[str, dict[str, float]]] = MODEL_TARGETS
     #: Failures a rewording or a split can fix. A fact that fails only these gets one repair, however low the score:
-    #: the repair sees the text before the quote, so it can name what "he" or "this aircraft" refers to.
-    repairable = ("self_contained", "atomic", "attribution")
+    #: the repair sees the text before the quote, so it can name what "he" or "this aircraft" refers to, and it can
+    #: say that a secret was given without its value.
+    repairable = ("self_contained", "atomic", "attribution", "no_secret")
     #: Also repair a fact that fails "grounded", by trimming it to what its passages say. On by default since the
     #: evals showed it helps (decision 129, issue #6).
     repair_grounded: bool = True

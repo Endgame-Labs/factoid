@@ -24,6 +24,12 @@ The fact says more than the cited passages support. Keep only what they state: d
 or detail they do not give, and do not add new ones.
 
 {% endif %}
+{% if secret %}
+The fact gives the value of a secret that lets someone in, such as a password, passcode, PIN, one-time code, API key,
+token, or the secret part of a link, such as its pwd= or token= value. Leave the value out, and write a link without
+that part. Keep the rest of what the fact states, and say in a sentence of its own that the secret exists or was given.
+
+{% endif %}
 {% block guidance %}{% if guidance %}{{ guidance }}
 
 {% endif %}{% endblock %}

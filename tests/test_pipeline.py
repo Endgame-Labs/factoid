@@ -264,6 +264,26 @@ def test_a_secret_the_extractor_names_is_hidden_wherever_factoid_keeps_text(make
     assert all(stored[q.start:q.end] == q.text for q in fact.quotes)
 
 
+def test_a_fact_that_gives_a_secret_is_repaired_without_it(make_app, fake):
+    app = build(make_app, fake)
+    inner = fake.noul
+
+    def noul(question, state):
+        if "secret" in question.instructions:
+            return 0.02 if "hunter2" in state["fact"] else 0.95
+        return inner(question, state)
+
+    def generator(prompt):
+        if "failed these checks" in prompt:
+            return json.dumps({"facts": ["Orion has a password for the staging system."]})
+        return extractor(prompt)
+
+    fake.noul, fake.generator = noul, generator
+    result = app.ingest_text(SECRET_TEXT, document_type=Contract, metadata={"signed_at": "2025-03-01T00:00:00Z"})
+    assert [f.text for f in result.facts] == ["Orion has a password for the staging system."]
+    assert "hunter2" not in json.dumps(Fact.get(result.facts[0].id).scores)
+
+
 def test_same_claim_from_a_later_document_supersedes(make_app, fake):
     app = build(make_app, fake)
     inner = fake.choice
