@@ -61,6 +61,7 @@ class Index:
 
 _FTS_WORD = __import__("re").compile(r"[A-Za-z0-9]+")
 _DELETE_FTS = "delete from fts where rowid = (select rowid from rows where ns = ? and id = ?)"
+_FTS = "create virtual table if not exists fts using fts5(ns unindexed, id unindexed, text)"
 
 
 class LocalIndex(Index):
@@ -74,22 +75,33 @@ class LocalIndex(Index):
             path.parent.mkdir(parents=True, exist_ok=True)
             self.db = sqlite3.connect(path, check_same_thread=False)
             self.db.execute("pragma journal_mode=wal")
+        made = not self.db.execute("select 1 from sqlite_master where name = 'rows'").fetchone()
         self.db.executescript(
-            """create table if not exists rows (ns text, id text, text text, attrs text, vector blob,
+            f"""create table if not exists rows (ns text, id text, text text, attrs text, vector blob,
                primary key (ns, id));
-               create virtual table if not exists fts using fts5(ns unindexed, id unindexed, text);"""
+               {_FTS};"""
         )
-        # A full-text row has its row's rowid, so a save finds it without reading every one. Older files are
-        # indexed again once.
-        if self.db.execute("pragma user_version").fetchone()[0] < 1:
-            self.db.executescript(
-                """begin immediate; drop table fts;
-                   create virtual table fts using fts5(ns unindexed, id unindexed, text);
-                   insert into fts (rowid, ns, id, text) select rowid, ns, id, text from rows;
-                   pragma user_version = 1; commit;"""
-            )
+        if made:
+            self.db.execute("pragma user_version = 1")
+        # A full-text row has its row's rowid, so a save finds it without reading every one. A file from before
+        # that, or one an older version has written to since, is indexed again.
+        if not self._numbered_alike():
+            self.db.execute("pragma busy_timeout = 600000")  # another process may be indexing it: wait for it
+            self.db.execute("begin immediate")
+            self.db.execute("pragma busy_timeout = 5000")
+            if not self._numbered_alike():
+                self.db.execute("drop table fts")
+                self.db.execute(_FTS)
+                self.db.execute("insert into fts (rowid, ns, id, text) select rowid, ns, id, text from rows")
+                self.db.execute("pragma user_version = 1")
         self.db.commit()
         self._vectors: dict[str, _Vectors] = {}
+
+    def _numbered_alike(self) -> bool:
+        """Whether the full-text rows have their rows' rowids. An older version numbers them on its own, which leaves
+        the two tables' counts or rowid sums apart: a scan of each, not a proof."""
+        return self.db.execute("pragma user_version").fetchone()[0] >= 1 and self.db.execute(
+            "select (select count(*), total(rowid) from rows) = (select count(*), total(rowid) from fts)").fetchone()[0]
 
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
         with self._lock, self._dropped_on_error(namespace):

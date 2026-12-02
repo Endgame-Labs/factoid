@@ -6,8 +6,7 @@ import pytest
 from factoid.search import LocalIndex
 
 
-def test_local_index_file_from_before_rowids_were_shared_saves_and_searches_right(tmp_path):
-    path = tmp_path / "index.db"
+def _older_file(path):
     with sqlite3.connect(path) as db:  # as 0.1.34 wrote it: full-text rows numbered apart from their rows
         db.executescript("""create table rows (ns text, id text, text text, attrs text, vector blob,
                             primary key (ns, id));
@@ -17,12 +16,41 @@ def test_local_index_file_from_before_rowids_were_shared_saves_and_searches_righ
             db.execute("insert into rows values ('facts', ?, ?, '{}', null)", (id_, texts[id_]))
         for id_ in "bca":
             db.execute("insert into fts values ('facts', ?, ?)", (id_, texts[id_]))
-    index = LocalIndex(path)
+    return path
+
+
+def test_local_index_file_from_before_rowids_were_shared_saves_and_searches_right(tmp_path):
+    index = LocalIndex(_older_file(tmp_path / "index.db"))
     index.upsert("facts", [{"id": "a", "text": "Vega pays Lyra"}])
     index.delete("facts", ["c"])
     assert index.bm25("facts", "Orion", 10) == ["b"]
     assert index.bm25("facts", "Lyra Vega", 10) == ["a"]
     assert index.bm25("facts", "leases", 10) == []
+
+
+def test_local_index_opened_twice_at_once_indexes_an_older_file_once(tmp_path, monkeypatch):
+    path, connect, other = _older_file(tmp_path / "index.db"), sqlite3.connect, []
+
+    def connect_and_let_another_open_first(*args, **kwargs):
+        monkeypatch.setattr(sqlite3, "connect", connect)
+        db = connect(*args, **kwargs)
+        db.set_trace_callback(lambda sql: sql == "begin immediate" and other.append(LocalIndex(path)))
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", connect_and_let_another_open_first)
+    index = LocalIndex(path)
+    assert other and index.db.total_changes == 0  # the other open indexed the file, so this one changed nothing
+    assert set(index.bm25("facts", "Orion", 10)) == {"a", "b"}
+
+
+def test_local_index_indexes_again_a_file_an_older_version_wrote_to(tmp_path):
+    path = tmp_path / "index.db"
+    LocalIndex(path).upsert("facts", [{"id": "a", "text": "Vega pays Orion"}, {"id": "b", "text": "Orion ships"}])
+    with sqlite3.connect(path) as db:  # 0.1.34 saves b again, and numbers its full-text row on its own
+        db.execute("insert or replace into rows values ('facts', 'b', 'Orion ships crates', '{}', null)")
+        db.execute("delete from fts where ns = 'facts' and id = 'b'")
+        db.execute("insert into fts values ('facts', 'b', 'Orion ships crates')")
+    assert LocalIndex(path).bm25("facts", "crates", 10) == ["b"]
 
 
 def test_local_index_search_after_saves_and_deletes_matches_a_fresh_load(tmp_path):
