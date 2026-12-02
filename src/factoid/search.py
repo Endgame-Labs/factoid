@@ -307,9 +307,10 @@ def _where(filters: dict[str, Any] | None) -> tuple[str, list[Any]]:
     for key, want in (filters or {}).items():
         wanted = _listed(want)
         sql += (" and (exists (select 1 from json_each(rows.attrs) a, json_each(iif(a.type = 'array', a.value,"
-                " json_array(a.value))) e, json_each(?) w where a.key = ? and w.value is e.value)"
-                " or (? and not exists (select 1 from json_each(rows.attrs) a where a.key = ?)))")
-        params += [json.dumps(wanted), key, None in wanted, key]
+                " json_array(a.value))) e where a.key = ? and (e.value in (select value from json_each(?))"
+                " or (? and e.value is null))) or (? and not exists (select 1 from json_each(rows.attrs) a"
+                " where a.key = ?)))")
+        params += [key, json.dumps(wanted), None in wanted, None in wanted, key]
     return sql, params
 
 
