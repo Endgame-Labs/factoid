@@ -2,7 +2,7 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
-## Unreleased
+## 0.1.35 (2026-12-02)
 
 - **A structured save embeds its new cell facts in one call.** Saving 100 new cell facts makes 2 embedding requests,
   not 100, and on a 20-row table it took 2.1 s instead of 24.5 s. The stored facts are the same. A call cache made by
