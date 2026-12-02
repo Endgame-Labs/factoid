@@ -8,7 +8,8 @@ from factoid.search import LocalIndex
 
 def _older_file(path):
     with sqlite3.connect(path) as db:  # as 0.1.34 wrote it: full-text rows numbered apart from their rows
-        db.executescript("""create table rows (ns text, id text, text text, attrs text, vector blob,
+        db.executescript("""pragma journal_mode=wal;
+                            create table rows (ns text, id text, text text, attrs text, vector blob,
                             primary key (ns, id));
                             create virtual table fts using fts5(ns unindexed, id unindexed, text);""")
         texts = {"a": "Vega pays Orion", "b": "Orion ships parts", "c": "Vega leases"}
@@ -26,6 +27,37 @@ def test_local_index_file_from_before_rowids_were_shared_saves_and_searches_righ
     assert index.bm25("facts", "Orion", 10) == ["b"]
     assert index.bm25("facts", "Lyra Vega", 10) == ["a"]
     assert index.bm25("facts", "leases", 10) == []
+
+
+def _read_only(monkeypatch):
+    connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda path, **kw: connect(f"file:{path}?mode=ro", uri=True, **kw))
+
+
+def test_local_index_older_file_opened_read_only_says_to_open_it_where_it_can_be_written(tmp_path, monkeypatch):
+    path = _older_file(tmp_path / "index.db")
+    _read_only(monkeypatch)
+    with pytest.raises(PermissionError, match="Open it once where it can be written"):
+        LocalIndex(path)
+
+
+def test_local_index_does_not_index_a_new_file_again(tmp_path, monkeypatch):
+    connect, statements = sqlite3.connect, []
+
+    def connect_and_trace(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        db.set_trace_callback(statements.append)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", connect_and_trace)
+    LocalIndex(tmp_path / "index.db")
+    assert "begin immediate" not in statements
+
+
+def test_local_index_file_this_version_made_opens_read_only(tmp_path, monkeypatch):
+    LocalIndex(tmp_path / "index.db").upsert("facts", [{"id": "a", "text": "Vega pays Orion"}])
+    _read_only(monkeypatch)
+    assert LocalIndex(tmp_path / "index.db").bm25("facts", "Vega", 3) == ["a"]
 
 
 def test_local_index_opened_twice_at_once_indexes_an_older_file_once(tmp_path, monkeypatch):

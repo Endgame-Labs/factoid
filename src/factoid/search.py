@@ -68,6 +68,7 @@ class LocalIndex(Index):
     """An index in a SQLite file: FTS5 for BM25, and exact cosine search over stored vectors."""
 
     def __init__(self, path: Path | None):
+        self.path = path
         self._lock = threading.RLock()
         if path is None:
             self.db = sqlite3.connect(":memory:", check_same_thread=False)
@@ -99,14 +100,23 @@ class LocalIndex(Index):
                  "and (select user_version from pragma_user_version) >= 1")
         if not self.db.execute(alike).fetchone()[0]:
             self.db.execute("pragma busy_timeout = 600000")  # another process may be indexing it: wait for it
-            self.db.execute("begin immediate")
-            self.db.execute("pragma busy_timeout = 5000")
-            if not self.db.execute(alike).fetchone()[0]:
-                self.db.execute("drop table fts")
-                self.db.execute(_FTS)
-                self.db.execute("insert into fts (rowid, ns, id, text) select rowid, ns, id, text from rows")
-                self.db.execute("pragma user_version = 1")
-            self.db.commit()
+            try:
+                self.db.execute("begin immediate")
+                if not self.db.execute(alike).fetchone()[0]:
+                    self.db.execute("drop table fts")
+                    self.db.execute(_FTS)
+                    self.db.execute("insert into fts (rowid, ns, id, text) select rowid, ns, id, text from rows")
+                    self.db.execute("pragma user_version = 1")
+                self.db.commit()
+            except sqlite3.OperationalError as err:
+                self.db.rollback()
+                if err.sqlite_errorcode == sqlite3.SQLITE_READONLY:
+                    raise PermissionError(f"The search index {self.path} was written by an older Factoid, and "
+                                          "its full text must be indexed again. Open it once where it can be "
+                                          "written.") from err
+                raise
+            finally:
+                self.db.execute("pragma busy_timeout = 5000")
         self._checked = version
 
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
