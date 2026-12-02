@@ -182,20 +182,28 @@ class LocalIndex(Index):
                 while part := found.fetchmany(4096):  # a part at a time, so a load does not hold every vector twice
                     cached.add([(r[0], np.frombuffer(r[1], dtype=np.float32), json.loads(r[2])) for r in part])
                 self._vectors[namespace] = cached
+            held = len(cached.ids)
+            if not held:
+                return []
             query = np.asarray(vector, dtype=np.float32)
             query = query / (np.linalg.norm(query) or 1.0)
-            held = len(cached.ids)
-            rows = cached.passing(filters) if filters else np.arange(held)
-            if not len(rows):
-                return []
-            # a few rows are copied out and scored alone, and many in place with the rest
-            scores = cached.matrix[rows] @ query if 8 * len(rows) < held else (cached.matrix[:held] @ query)[rows]
-            k = min(max(top_k, 1), len(rows))  # as it always gave: at least one row
+            found = cached.few(filters) if filters else None
+            if found is not None:  # the few rows that pass are copied out and scored alone
+                rows = np.sort(np.fromiter((cached.at[id_] for id_ in found), dtype=np.intp, count=len(found)))
+                scores, filters = cached.matrix[rows] @ query, None
+            else:  # every row is scored where it sits, and the best are checked in order
+                rows, scores = np.arange(held), cached.matrix[:held] @ query
+            top_k = max(top_k, 1)  # as it always gave: at least one row
+            picked: list[int] = []
+            for i in np.argsort(-scores):
+                if len(picked) >= top_k and scores[i] < scores[picked[top_k - 1]] - 1e-4:
+                    break
+                if not filters or _passes(cached.attrs[cached.ids[i]], filters):
+                    picked.append(i)
             # BLAS rounds a row's score by where the row sits, so near ties are scored again row by row, then by id
-            picked = rows[scores >= np.partition(scores, -k)[-k] - 1e-4]
-            exact = np.einsum("ij,j->i", cached.matrix[picked], query)
-            ranked = sorted(zip(exact.tolist(), (cached.ids[i] for i in picked)), key=lambda p: (-p[0], p[1]))
-        return [id_ for _, id_ in ranked[:k]]
+            exact = np.einsum("ij,j->i", cached.matrix[rows[picked]], query)
+            ranked = sorted(zip(exact.tolist(), (cached.ids[r] for r in rows[picked])), key=lambda p: (-p[0], p[1]))
+        return [id_ for _, id_ in ranked[:top_k]]
 
 
 class _Vectors:
@@ -243,18 +251,26 @@ class _Vectors:
             for value in _values(self.attrs.pop(id_)):
                 self.having[value].discard(id_)
 
-    def passing(self, filters: dict[str, Any]) -> np.ndarray:
-        """Where the rows that pass the filters sit, in order: a row passes when, for each key, any of its values (one,
-        or a list) is one of the wanted values (one, or a list)."""
-        ids: set[str] | None = None
+    def few(self, filters: dict[str, Any]) -> set[str] | None:
+        """The ids of the rows that pass the filters, when the rows that have one key's wanted values are no more than
+        a twelfth of all rows. Otherwise None: scoring every row in place and checking the best is then faster."""
+        limit = len(self.ids) / 12
+        best: list[Any] | None = None
         for key, want in filters.items():
-            wanted = _listed(want)
-            if all(isinstance(w, (str, int, float)) for w in wanted):
-                found = set().union(*(self.having.get((key, w), ()) for w in wanted))
-            else:  # None also finds a missing key, and a list or a dict has no hash: these are read row by row
-                found = {id_ for id_ in (self.at if ids is None else ids) if _passes(self.attrs[id_], {key: want})}
-            ids = found if ids is None else ids & found
-        return np.sort(np.fromiter((self.at[id_] for id_ in ids or ()), dtype=np.intp))
+            sets: list[Any] = []
+            count = 0
+            for w in _listed(want):
+                if not isinstance(w, (str, int, float)) or count > limit:  # None and dicts are read row by row
+                    break
+                sets.append(self.having.get((key, w), ()))
+                count += len(sets[-1])
+            else:
+                if count <= limit and (best is None or count < sum(map(len, best))):
+                    best = sets
+        if best is None:
+            return None
+        found = set().union(*best)
+        return found if len(filters) == 1 else {id_ for id_ in found if _passes(self.attrs[id_], filters)}
 
 
 def _listed(value: Any) -> list[Any]:
