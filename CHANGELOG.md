@@ -12,8 +12,9 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   0.5 ms instead of 26 ms. A search filtered to a few rows scores only those, and one filtered to one document took
   0.15 s instead of 0.60 s. BM25 filters before it ranks, so a filter no longer returns fewer than `top_k` results
   when the matches that pass rank low. A reload after another process writes holds about half the memory at its peak.
-  An index file from an older version is indexed again once, when it is opened, and so is one an older version has
-  written to since: about 2 s at 150,000 facts.
+  An index file from an older version is indexed again once, when it is opened, and so is one an older version writes
+  to: about 2 s at 150,000 facts. Opening an indexed file costs about 0.4 ms. An older file opened where it cannot be
+  written raises `PermissionError`, which says to open it once where it can be.
 
 ## 0.1.34 (2026-11-30)
 

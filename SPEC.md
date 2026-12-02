@@ -947,13 +947,15 @@ assignment a provider cannot serve, before any call: TypeSafe serves `choose`; F
 whose filter passes few rows, however many rows it holds** (decision 154).
 
 - Each full-text row has the rowid of its row, so a save or delete finds it without reading every row. A file from an
-  older version is indexed again once, when it is opened. So is a file an older version has written to since, which
-  each open finds by comparing the two tables' counts and rowid sums.
+  older version is indexed again once, when it is opened. So is a file an older version writes to, which leaves the
+  two tables' highest rowids apart: they are compared at open, and after any other connection writes. An older file
+  opened where it cannot be written raises `PermissionError`, which says to open it once where it can be.
 - Filters apply before ranking. BM25 checks them in its query, so only the matches that pass are ranked, and a filter
   never cuts the results below `top_k`. Vector search keeps, with the vectors, the rows that have each string or
-  number value. When the rows that have the wanted values are no more than a twelfth of all rows, it scores only them.
-  Otherwise it scores every row and checks the best in order, as before.
-- Filters read attributes as before: a list holds values, a dict is one value, and a missing key reads as null.
+  number value. When the rows that have the wanted values are no more than a thirteenth of all rows, it scores only
+  them. Otherwise it scores every row and checks the best in order, as before.
+- Filters read attributes as before, in both searches: a list holds values, a dict is one value, and a missing key
+  reads as null. A filter on a string or a number is looked up. Any other is checked on each match, best first.
 - Two costs still grow with the index. A search with no filter, or a broad one, scores every vector, and BM25 visits
   every row that holds a query word, since FTS5 counts each word's rows to rank. A write from another connection makes
   the next vector search load every vector again; it loads them a part at a time.
@@ -2118,19 +2120,24 @@ All dates are 2026-11-13 unless noted.
      vectors on a shared 4-core machine, at 5,000, 50,000, and 150,000 facts. A save deleted its old full-text row by
      namespace and id, which FTS5 cannot index, so it read every row: 26 ms a save at 150,000. Each full-text row now
      has its row's rowid, and a save takes about 0.5 ms at every size. An older file is indexed again once when opened
-     (2.1 s at 150,000), and so is a file an older version wrote to since, which each open finds by comparing the two
-     tables' counts and rowid sums; a second process opening the file meanwhile waits, then finds it done. BM25 ranked
+     (1.7 to 2.1 s at 150,000), and a second process opening it meanwhile waits, then finds it done. An older version
+     that writes to the file numbers its full-text rows on its own, which leaves the two tables' highest rowids apart,
+     so these are compared at open and whenever another connection has written, before a save, a delete, or a BM25
+     search: an open takes 0.4 ms at 150,000, against 0.2 ms before. An older file opened read-only raises
+     `PermissionError`, saying to open it once where it can be written, where 0.1.34 read it as it was. BM25 ranked
      five times `top_k` matches and then filtered them, so a filter could return fewer than `top_k`. It now filters in
-     its query and joins rows by rowid. Vector search sorted every row and filtered in a Python loop. It now keeps the
-     rows that have each string or number value, and scores only those when a key's wanted values cover no more than
-     a twelfth of the rows. Past that, it scores every row and checks the best in order, as before, since copying the
-     rows out costs more: the two ways cost the same at about a ninth of the rows at 50,000, and a thirteenth at
-     150,000. A dict, a list of lists, a missing key, and a `None` filter read as before. A search filtered to one
-     document, as ingest runs for each fact, went from 0.016 s to 0.008 s at 5,000, 0.17 s to 0.05 s at 50,000, and
-     0.60 s to 0.15 s at 150,000, nearly all of it BM25. On 936 searches at each size, after the same saves and
-     deletes, with and without filters, the ids and fused scores matched 0.1.34's read with no BM25 window. With its
-     window, 0.1.34 returned fewer than `top_k` in 58 of 234 filtered BM25 searches, and those now return its ids
-     first, then more. A load read every vector before it filled the matrix, and a reload held the old matrix too. It
+     its query and joins rows by rowid, and with no filter it reads the full-text rows alone. Vector search sorted
+     every row and filtered in a Python loop. It now keeps the rows that have each string or number value, and scores
+     only those when a key's wanted values cover no more than a thirteenth of the rows. Past that, it scores every row
+     and checks the best in order, as before, since copying the rows out costs more: the two ways cost the same at
+     about a thirteenth of the rows at 150,000, so that is the cutoff, and at about a ninth at 50,000, where filters
+     between the two are up to 7% slower than they could be. A filter on a dict, a list, or `None` is checked on each
+     match, best first, in both searches, so a dict matches with its keys in any order, and a missing key reads as null.
+     A search filtered to one document, as ingest runs for each fact, went from 0.016 s to 0.008 s at 5,000, 0.17 s to
+     0.05 s at 50,000, and 0.60 s to 0.15 s at 150,000, nearly all of it BM25. On 936 searches at each size, after the
+     same saves and deletes, with and without filters, the ids and fused scores matched 0.1.34's read with no BM25
+     window. With its window, 0.1.34 returned fewer than `top_k` in 58 of 234 filtered BM25 searches, and those now
+     return its ids first, then more. A load read every vector before it filled the matrix, and a reload held the old matrix too. It
      now reads 4,096 rows at a time and lets the old vectors go first. A reload's peak memory at 150,000 went from 10.0
      GB to 4.6 GB with 4096-wide vectors here, and from 2.9 GB to 1.86 GB with 1536-wide vectors in a separate review
      run. The first save after a load no longer copies the matrix (1.9 s). Left for later: a write from another
