@@ -43,14 +43,14 @@ def test_local_index_opened_twice_at_once_indexes_an_older_file_once(tmp_path, m
     assert set(index.bm25("facts", "Orion", 10)) == {"a", "b"}
 
 
-def test_local_index_indexes_again_a_file_an_older_version_wrote_to(tmp_path):
-    path = tmp_path / "index.db"
-    LocalIndex(path).upsert("facts", [{"id": "a", "text": "Vega pays Orion"}, {"id": "b", "text": "Orion ships"}])
-    with sqlite3.connect(path) as db:  # 0.1.34 saves b again, and numbers its full-text row on its own
+def test_local_index_indexes_again_a_file_an_older_version_writes_to_while_it_is_open(tmp_path):
+    index = LocalIndex(tmp_path / "index.db")
+    index.upsert("facts", [{"id": "a", "text": "Vega pays Orion"}, {"id": "b", "text": "Orion ships"}])
+    with sqlite3.connect(tmp_path / "index.db") as db:  # 0.1.34 saves b again, and numbers its full-text row itself
         db.execute("insert or replace into rows values ('facts', 'b', 'Orion ships crates', '{}', null)")
         db.execute("delete from fts where ns = 'facts' and id = 'b'")
         db.execute("insert into fts values ('facts', 'b', 'Orion ships crates')")
-    assert LocalIndex(path).bm25("facts", "crates", 10) == ["b"]
+    assert index.bm25("facts", "crates", 10) == ["b"]
 
 
 def test_local_index_search_after_saves_and_deletes_matches_a_fresh_load(tmp_path):

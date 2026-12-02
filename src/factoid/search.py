@@ -83,28 +83,35 @@ class LocalIndex(Index):
         )
         if made:
             self.db.execute("pragma user_version = 1")
-        # A full-text row has its row's rowid, so a save finds it without reading every one. A file from before
-        # that, or one an older version has written to since, is indexed again.
-        if not self._numbered_alike():
+        self.db.commit()
+        self._vectors: dict[str, _Vectors] = {}
+        self._checked: int | None = None
+        self._numbered()
+
+    def _numbered(self) -> None:
+        """Index the full text again when its rows do not have their rows' rowids: in a file from before they did, or
+        after an older version wrote to it, since it numbers them on its own and leaves the two tables' highest rowids
+        apart. Checked again only after another connection writes."""
+        version = self.db.execute("pragma data_version").fetchone()[0]
+        if version == self._checked:
+            return
+        alike = ("select (select max(rowid) from rows) is (select max(rowid) from fts) "
+                 "and (select user_version from pragma_user_version) >= 1")
+        if not self.db.execute(alike).fetchone()[0]:
             self.db.execute("pragma busy_timeout = 600000")  # another process may be indexing it: wait for it
             self.db.execute("begin immediate")
             self.db.execute("pragma busy_timeout = 5000")
-            if not self._numbered_alike():
+            if not self.db.execute(alike).fetchone()[0]:
                 self.db.execute("drop table fts")
                 self.db.execute(_FTS)
                 self.db.execute("insert into fts (rowid, ns, id, text) select rowid, ns, id, text from rows")
                 self.db.execute("pragma user_version = 1")
-        self.db.commit()
-        self._vectors: dict[str, _Vectors] = {}
-
-    def _numbered_alike(self) -> bool:
-        """Whether the full-text rows have their rows' rowids. An older version numbers them on its own, which leaves
-        the two tables' counts or rowid sums apart: a scan of each, not a proof."""
-        return self.db.execute("pragma user_version").fetchone()[0] >= 1 and self.db.execute(
-            "select (select count(*), total(rowid) from rows) = (select count(*), total(rowid) from fts)").fetchone()[0]
+            self.db.commit()
+        self._checked = version
 
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
         with self._lock, self._dropped_on_error(namespace):
+            self._numbered()
             saved: dict[str, tuple[bytes | None, str]] = {}
             for row in rows:
                 vector = row.get("vector")
@@ -128,6 +135,7 @@ class LocalIndex(Index):
 
     def delete(self, namespace: str, ids: list[str]) -> None:
         with self._lock, self._dropped_on_error(namespace):
+            self._numbered()
             for id_ in ids:
                 self.db.execute(_DELETE_FTS, (namespace, id_))
                 self.db.execute("delete from rows where ns = ? and id = ?", (namespace, id_))
@@ -162,6 +170,7 @@ class LocalIndex(Index):
         query = " OR ".join(f'"{w}"' for w in words)
         where, params = _where(filters)
         with self._lock:
+            self._numbered()
             rows = self.db.execute(
                 # a cross join reads the matches once, outside: inside, bm25 counts every word's rows per row
                 "select rows.id from fts cross join rows on rows.rowid = fts.rowid where rows.ns = ? and fts match ?"
