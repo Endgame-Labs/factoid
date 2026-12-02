@@ -708,7 +708,7 @@ first failure, so the cheap fact eval goes first.
 | Fact eval | Responsibility |
 | --- | --- |
 | `nli` | Small entailment model that checks that the cited passage entails the sentence (planned: no NLI model is wired up yet, so it is skipped, and `factoid eval` says so). |
-| `decision_floors` | Six yes-or-no questions in one decision-model call, or five when `distinct` has nothing to compare. Each probability has a floor; all must pass. |
+| `decision_floors` | Seven yes-or-no questions in one decision-model call, or six when `distinct` has nothing to compare. Each probability has a floor; all must pass. |
 
 Each `decision_floors` answer is a probability that must clear the floor for that question:
 
@@ -720,6 +720,8 @@ Each `decision_floors` answer is a probability that must clear the floor for tha
 - `useful`: The fact is worth keeping.
 - `distinct`: No fact the same document saved earlier already states the same claim. A document's facts are checked
   before any is saved, so this is seldom asked. A repeat goes on to resolve, where it confirms the stored fact.
+- `no_secret`: The fact gives no secret's value, such as a password, a passcode, an API key, or a link's `pwd=` part.
+  A fact that fails gets one repair, which says the secret was given and leaves out its value.
 
 The floors are starting values set from eval runs, and calibration from labeled data is planned. A candidate that fails
 only checks a rewording or a split can fix (`self_contained`, `atomic`, and `attribution`) gets one repair, and Factoid
@@ -776,6 +778,25 @@ class Transcript(ProseDocument):
 
 `factoid eval --vary fact_evals=none,decision_floors` compares chains on the same documents. A value written
 `@module:name` uses a chain the project defines, such as `--vary fact_evals=@evals.variants:STRICT`.
+
+### Secrets
+
+A source can hold a credential, such as a meeting passcode, a temporary password, or an API key. The extractor lists
+each secret it finds beside the facts, and the `redact` step hides each one with asterisks of the same length before
+anything is saved: in the document's text, its passages and chunks, and each fact's sentence, quotes, and mentions. So
+"Passcode: 471902" is stored as "Passcode: ******", and a fact can still say that a passcode was given.
+
+```python
+class SupportNote(ProseDocument):
+    """A note from the support team."""
+
+    def redact(self, passages, chunks, facts):
+        self.secrets.update(known_secrets())   # also hide values the project already knows
+        super().redact(passages, chunks, facts)
+```
+
+The call log (`call_log = "full"`) keeps each model request as sent, secrets included. Set `call_log = "metadata"` to
+keep no document text there.
 
 ### Model calls
 

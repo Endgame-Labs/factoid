@@ -699,6 +699,39 @@ what it uses, a decision (System One) model, and not for one vendor's model. It 
   0. Jev scores the same with the new wording: 0.92, 0.955, and 0.95 on the same QA, within one or two questions of
   before.
 
+### Secrets
+
+**Proposed** (decision 155): **the extractor names secrets, and Factoid hides them before anything is stored.**
+
+- A source can hold a credential: a meeting passcode, a link with `pwd=` in it, a temporary password, an API key, a
+  signing secret, or a Wi-Fi password. The extractor writes it into a fact, and every reader of the fact, its quotes,
+  and the document's chunks sees it. A project can hide only the secrets it already knows.
+- The extract prompt asks for a `secrets` list beside the facts: each secret the passages give that lets someone in or
+  act as someone, copied exactly. It says that a meeting id, a phone number, a conference id, a username, an email
+  address, and a network name are not secrets.
+- A prose document's `redact` step runs after `extract` and before anything is saved. It replaces each named secret
+  with asterisks of the same length, so quotes keep their offsets, in the document's text, its passages and
+  situations, and each candidate fact's sentence, quotes, and mentions. The fact evals, repair, the store, the index,
+  and exports see only the hidden text. A value shorter than four characters, or one that is not in the text, is
+  ignored. `before_redact` can raise `Skip`, and a class can override `redact`.
+- So a prose document is saved, and its chunks indexed, after extraction instead of before.
+- Not covered: the call log keeps each request and response as sent (`call_log = "full"`), so it keeps the secret, as
+  it keeps all document text. `situate` reads the text before `redact`, and its situation is hidden after. A
+  structured document's `Text()` cells are not redacted. Text that `Document.fetch_text` supplies is the project's to
+  hide. A secret's length shows, and a value the document also uses as something else, such as a number, is hidden
+  there too.
+
+**Open** (decision 155): **a `no_secret` fact eval question as a backstop.**
+
+- `DecisionFloors` asks a seventh question in the same request: does the fact leave out the value of every secret?
+  The floor is 0.5. A fact that fails gets one repair, which says that the secret exists or was given, without its
+  value. The repaired sentences are evaluated again, so a repair cannot bring the value back.
+- `repaired_from`, and the text of a missed repair, are not kept for a sentence that gave a secret.
+- It adds no request, only a repair for each fact that fails. Alone, it keeps every value out of fact text, and out of
+  no quote: a fact quotes its passage, and the passage holds the secret.
+- Whether it ships beside `redact` waits on documents where the extractor misses a secret that a fact then states. On
+  the documents measured so far, it caught nothing that `redact` missed.
+
 ### Resolving
 
 **Proposed.** For each new fact, Factoid gathers the stored facts that share its entities, and asks the decision model
@@ -1152,6 +1185,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
 - **No document text** (decision 147, issue #22): `keep_document_text = False` keeps no document, chunk, revision, or
   quote text, on SQLite and Postgres. Quotes keep `text_hash`, re-ingest reuses ids by hash, `Document.fetch_text`
   fills quotes on reads, and Parquet writes null quote text.
+- **Secrets** (decision 155, Proposed): the extract prompt's `secrets` list and the prose `redact` step are built and
+  on. The `no_secret` question (Open) is built and on, in its own commit, so it can be dropped alone.
 - **Saved as checked** (decision 149): inside one document, facts are checked (evaluate, repair, and assess) in
   parallel, and each is linked, resolved, and saved in document order as soon as it and every fact before it is
   checked. A document being revised checks every fact first, because reusing old ids compares them all at once.
@@ -2078,4 +2113,18 @@ All dates are 2026-11-13 unless noted.
      and how often a fact that links no entity, now compared with stored facts about other things, supersedes or
      contradicts one of them. Kyle also decided that a `before_restore` that raises `Skip` keeps a fact retired on a
      withdrawal's undo too, as on a retract's.
-
+155. Proposed (2026-12-02; Dustin Larimer): the extractor names secrets, and `redact` hides them before anything is
+     stored ("Secrets"). Six made-up emails and notes hold seven credentials (a Zoom passcode and `pwd=` link, a Teams
+     passcode, a temporary password, an API key, a webhook signing secret, a Wi-Fi password, and a recording link with
+     `pwd=` and a passcode), and a password policy holds none. Each was ingested ten times per side on the default
+     models, with no replay. On `main`, 68 of 70 credential runs put the value in a fact's text, 68 in its quotes, and
+     16 in its stored `scores`, through `repaired_from`. With `redact`, none did, in any of the three. The extractor
+     named every credential in all 60 documents, and hid no meeting id, phone number, or date. Wanted facts
+     (attendees, dates, agendas, meeting ids, dial-in numbers, the policy's rules, and the rest): 245 of 250, against
+     247 on `main`. A fact that says a secret was given, without its value: 22 of 40, against 10. Cost per document:
+     $0.00106 on both, with no added request. The `no_secret` question alone kept every value out of fact text and
+     none out of quotes (70 of 70), kept 248 of 250 wanted facts and 34 of 40 "a secret was given" facts, and cost
+     $0.00141 per document (+33%: 2.3 more decision requests and 0.9 more repairs per document). With both, no value
+     anywhere, 245 of 250 wanted facts, and $0.00105 per document. The question caught nothing `redact` missed, so it
+     stays Open. Not measured: Rune and OpenAI as the decision model, documents of several chunks, transcripts, and
+     corpora with few secrets.
