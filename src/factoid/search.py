@@ -284,8 +284,8 @@ class _Vectors:
 
     def few(self, filters: dict[str, Any]) -> set[str] | None:
         """The ids of the rows that pass the filters, when the rows that have one key's wanted values are no more than
-        a twelfth of all rows. Otherwise None: scoring every row in place and checking the best is then faster."""
-        limit = len(self.ids) / 12
+        a thirteenth of all rows. Otherwise None: scoring every row in place and checking the best is then faster."""
+        limit = len(self.ids) / 13  # where copying the rows out and scoring every row cost the same at 150,000
         best: list[Any] | None = None
         for key, want in filters.items():
             if not _plain(want):  # read row by row
