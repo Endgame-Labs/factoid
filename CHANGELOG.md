@@ -4,6 +4,10 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 
 ## Unreleased
 
+- **A structured save embeds its new cell facts in one call.** Saving 100 new cell facts makes 2 embedding requests,
+  not 100, and on a 20-row table it took 2.1 s instead of 24.5 s. The stored facts are the same. A call cache made by
+  an older Factoid misses once on these requests, since a batch is a new request. An embedding reply with fewer vectors
+  than texts now raises `ModelError` instead of dropping facts or failing with an `IndexError`, and is not cached.
 - **The local index stays fast as it grows.** A save no longer reads every full-text row: at 150,000 facts it takes
   0.5 ms instead of 26 ms. A search filtered to a few rows scores only those, and one filtered to one document took
   0.15 s instead of 0.60 s. BM25 filters before it ranks, so a filter no longer returns fewer than `top_k` results

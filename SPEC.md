@@ -1192,6 +1192,9 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
     shares them, so a row is compared only with facts that share its own entities. It still runs classify,
     validate, and assess, so it gets traits and time properties. Its quote is the cell: the row number as the
     passage, the column as the section, and the row's span in the file.
+  - A save embeds its new cell facts in one call, as extraction embeds its candidates, and the model client sends at
+    most 64 texts a request. Each fact gets its vector just before it is saved, after resolve, so resolve still finds
+    a `resolve_cells` fact's stored facts by its words alone. An unchanged cell is not embedded (decision 153).
   - The row key and column are kept in the fact's `scores["cell"]`, which is how a re-import finds the fact to
     supersede. An unchanged cell counts as a duplicate. A row missing from a re-import leaves its facts as they are;
     whether it should end them is Open.
@@ -2094,6 +2097,22 @@ All dates are 2026-11-13 unless noted.
      and how often a fact that links no entity, now compared with stored facts about other things, supersedes or
      contradicts one of them. Kyle also decided that a `before_restore` that raises `Skip` keeps a fact retired on a
      withdrawal's undo too, as on a retract's.
+153. Proposed (Dustin Larimer, 2026-12-02): a save embeds its new cell facts in one call ("Structured documents" in
+     section 17). `save_cell_facts` embedded each new cell fact on its own as it saved it, one call a fact, while
+     extraction already embeds a document's candidates in one call. Now it embeds them all after assess, in one call
+     that the client sends as requests of 64 texts, and gives each fact its vector just before it is saved. Resolve
+     still finds a `resolve_cells` fact's stored facts by its words alone, so it asks the same questions. Under
+     `resolve_cells`, a cell that resolve finds to be a duplicate is embedded too, and its vector goes unused. Such a
+     cell is never stored, so every re-import embeds it again, as it already assesses and resolves it again. That cost
+     is small, and correctness is unaffected. On a made-up 20-row table with five value columns, with the decision
+     model's answers replayed, the save of 100 new cell facts made 2 embedding requests instead of 100 and took 2.1 s
+     instead of 24.5 s (medians of three runs), and a keyed re-import with 5 changed cells took 0.3 s instead of 1.2 s.
+     The stored facts and entities are the same, and every decision request replayed from the earlier run's cache.
+     Batched vectors have a cosine of at least 0.99984 with the vectors the same texts get alone, and the same request
+     sent twice agrees to at least 0.99987. In one of five searches, two facts 0.001 apart in cosine to the query trade
+     places, so the 7th of 8 hits is the other one. A call cache made before this misses once on these requests, since a
+     batch is a new request. A reply with fewer vectors than texts raises `ModelError`, since pairing vectors with facts
+     would drop the rest, and is not cached, so the next run asks again.
 154. Proposed (Dustin Larimer, 2026-12-02): `LocalIndex` costs about the same per save, and per vector search whose
      filter passes few rows, however many rows it holds ("Storage and dependencies"). Measured with made-up 4096-wide
      vectors on a shared 4-core machine, at 5,000, 50,000, and 150,000 facts. A save deleted its old full-text row by
