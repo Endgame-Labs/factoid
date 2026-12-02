@@ -98,6 +98,18 @@ def test_reimport_supersedes_a_changed_value_by_rule(make_app, fake):
     assert not any(re.fullmatch(r"F\d+", k) for _, q in fake.asked[asked:] for k in q)  # no resolve question
 
 
+def test_a_save_embeds_its_new_cell_facts_in_one_call(make_app, fake):
+    app = build(make_app, fake)
+    embed, calls = fake.embed, []
+    fake.embed = lambda texts: (calls.append(list(texts)), embed(texts))[1]
+    rows = "".join(f"C-{n},Vega Corp,New York,{n}0000,,x{n},2026-01-05T00:00:00Z\n" for n in range(1, 6))
+    result = app.ingest(Raw(REGISTER.splitlines(keepends=True)[0] + rows, uri="register.csv"))
+    texts = [f.text for f in result.facts]
+    assert len(texts) == 5 and [c for c in calls if set(c) & set(texts)] == [texts]
+    stored = app.index.vectors(app.ns("facts"), [f.id for f in result.facts])
+    assert [stored[f.id] for f in result.facts] == embed(texts)  # each fact keeps its own vector
+
+
 def test_text_cells_go_through_extraction_with_the_row_entity_known(make_app, fake):
     def extractor(prompt):
         found = re.findall(r"^\[(\d+)\] (.+)$", prompt, re.M)
