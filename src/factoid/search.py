@@ -166,14 +166,13 @@ class LocalIndex(Index):
         if not words:
             return []
         query = " OR ".join(f'"{w}"' for w in words)
+        where, params = _where(filters)
         with self._lock:
             rows = self.db.execute(
-                "select fts.id, rows.attrs from fts join rows on rows.ns = fts.ns and rows.id = fts.id "
-                "where fts.ns = ? and fts match ? order by bm25(fts) limit ?",
-                (namespace, query, top_k * 5 if filters else top_k),
-            ).fetchall()
-        out = [id_ for id_, attrs in rows if self._passes(json.loads(attrs), filters)]
-        return out[:top_k]
+                # a cross join reads the matches once, outside: inside, bm25 counts every word's rows per row
+                "select rows.id from fts cross join rows on rows.rowid = fts.rowid where rows.ns = ? and fts match ?"
+                + where + " order by bm25(fts) limit ?", (namespace, query, *params, top_k)).fetchall()
+        return [id_ for (id_,) in rows]
 
     def nearest(self, namespace: str, vector: list[float], top_k: int,
                 filters: dict[str, Any] | None = None) -> list[str]:
@@ -187,33 +186,33 @@ class LocalIndex(Index):
                 cached = _Vectors(version)
                 cached.add([(r[0], np.frombuffer(r[1], dtype=np.float32), json.loads(r[2])) for r in rows])
                 self._vectors[namespace] = cached
-            if not cached.ids:
-                return []
-            top_k = max(top_k, 1)  # as it always gave: at least one row
             query = np.asarray(vector, dtype=np.float32)
             query = query / (np.linalg.norm(query) or 1.0)
-            scores = cached.matrix[:len(cached.ids)] @ query
-            picked: list[int] = []
-            for i in np.argsort(-scores):
-                if len(picked) >= top_k and scores[i] < scores[picked[top_k - 1]] - 1e-4:
-                    break
-                if self._passes(cached.attrs[cached.ids[i]], filters):
-                    picked.append(i)
+            held = len(cached.ids)
+            rows = cached.passing(filters) if filters else np.arange(held)
+            if not len(rows):
+                return []
+            # a few rows are copied out and scored alone, and many in place with the rest
+            scores = cached.matrix[rows] @ query if 8 * len(rows) < held else (cached.matrix[:held] @ query)[rows]
+            k = min(max(top_k, 1), len(rows))  # as it always gave: at least one row
             # BLAS rounds a row's score by where the row sits, so near ties are scored again row by row, then by id
+            picked = rows[scores >= np.partition(scores, -k)[-k] - 1e-4]
             exact = np.einsum("ij,j->i", cached.matrix[picked], query)
             ranked = sorted(zip(exact.tolist(), (cached.ids[i] for i in picked)), key=lambda p: (-p[0], p[1]))
-        return [id_ for _, id_ in ranked[:top_k]]
+        return [id_ for _, id_ in ranked[:k]]
 
 
 class _Vectors:
     """One namespace's stored vectors, normalized, in a matrix with room to grow, so a save need not load them all
-    again. Row order is not the database's: a dropped row takes the last row's place."""
+    again, and the rows that have each attribute value, so a filter need not read every row. Row order is not the
+    database's: a dropped row takes the last row's place."""
 
     def __init__(self, version: int):
         self.version = version
         self.ids: list[str] = []
         self.at: dict[str, int] = {}
         self.attrs: dict[str, dict[str, Any]] = {}
+        self.having: dict[tuple[str, Any], set[str]] = {}  # each attribute value, with the rows that have it
         self.matrix = np.empty((0, 0), dtype=np.float32)
 
     def add(self, rows: list[tuple[str, np.ndarray, dict[str, Any]]]) -> None:
@@ -233,6 +232,8 @@ class _Vectors:
             self.at[id_] = len(self.ids)
             self.ids.append(id_)
             self.attrs[id_] = attrs
+            for value in _values(attrs):
+                self.having.setdefault(value, set()).add(id_)
 
     def drop(self, ids: list[str]) -> None:
         for id_ in ids:
@@ -243,7 +244,34 @@ class _Vectors:
             if last != id_:
                 self.matrix[i] = self.matrix[len(self.ids)]
                 self.ids[i], self.at[last] = last, i
-            del self.attrs[id_]
+            for value in _values(self.attrs.pop(id_)):
+                self.having[value].discard(id_)
+
+    def passing(self, filters: dict[str, Any]) -> np.ndarray:
+        """Where the rows that pass the filters sit, in order: a row passes when, for each key, any of its values (one,
+        or a list) is one of the wanted values (one, or a list)."""
+        ids: set[str] | None = None
+        for key, want in filters.items():
+            found = set().union(*(self.having.get((key, w), ()) for w in _listed(want)))
+            ids = found if ids is None else ids & found
+        return np.sort(np.fromiter((self.at[id_] for id_ in ids or ()), dtype=np.intp))
+
+
+def _listed(value: Any) -> list[Any]:
+    return list(value) if isinstance(value, (list, tuple, set)) else [value]
+
+
+def _values(attrs: dict[str, Any]) -> Iterator[tuple[str, Any]]:
+    return ((key, v) for key, value in attrs.items() for v in _listed(value))
+
+
+def _where(filters: dict[str, Any] | None) -> tuple[str, list[Any]]:
+    """Filters as SQL on `rows.attrs`, read as `_Vectors.passing` reads them."""
+    sql, params = "", []
+    for key, want in (filters or {}).items():
+        sql += " and exists (select 1 from json_each(rows.attrs, ?) where value in (select value from json_each(?)))"
+        params += [f'$."{key}"', json.dumps(_listed(want))]
+    return sql, params
 
 
 #: Attributes the index stores as lists, which filter by membership.

@@ -94,6 +94,15 @@ def test_filters_match_any_value(index):
         assert search({"traits": ["x"]}) == []  # a row without the attribute does not pass
 
 
+def test_filters_hold_back_no_match_however_low_it_ranks(index):
+    index.upsert("facts", [{"id": f"r{i}", "text": "Vega pays Vega", "vector": [1.0, 0.0], "tag": "a"}
+                           for i in range(9)])
+    index.upsert("facts", [{"id": "low", "text": "Vega and many more words than the rest", "vector": [0.0, 1.0],
+                            "tag": "b"}])
+    assert index.bm25("facts", "Vega", 1, {"tag": "b"}) == ["low"]
+    assert index.nearest("facts", [1.0, 0.0], 1, {"tag": "b"}) == ["low"]
+
+
 def test_nearest_ranks_by_cosine_then_id(index):
     index.upsert("v", [{"id": "far", "text": "t", "vector": _unit(0, 1, 0)},
                        {"id": "near", "text": "t", "vector": _unit(1, 0.1, 0)},
