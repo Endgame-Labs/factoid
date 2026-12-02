@@ -2086,12 +2086,15 @@ All dates are 2026-11-13 unless noted.
      extraction already embeds a document's candidates in one call. Now it embeds them all after assess, in one call
      that the client sends as requests of 64 texts, and gives each fact its vector just before it is saved. Resolve
      still finds a `resolve_cells` fact's stored facts by its words alone, so it asks the same questions. Under
-     `resolve_cells`, a cell that resolve finds to be a duplicate is embedded too, and its vector goes unused. On a
-     made-up 20-row table with five value columns, with the decision model's answers replayed, the save of 100 new cell
-     facts made 2 embedding requests instead of 100 and took 2.1 s instead of 24.5 s (medians of three runs), and a
-     keyed re-import with 5 changed cells took 0.3 s instead of 1.2 s. The stored facts and entities are the same, and
-     every decision request replayed from the earlier run's cache. Batched vectors have a cosine of at least 0.99984
-     with the vectors the same texts get alone, and the same request sent twice agrees to at least 0.99987. In one of
-     five searches, the 7th of 8 hits is the fact that was 0.001 behind it in cosine to the query. A call cache made
-     before this misses once on these requests, since a batch is a new request.
+     `resolve_cells`, a cell that resolve finds to be a duplicate is embedded too, and its vector goes unused. Such a
+     cell is never stored, so every re-import embeds it again, as it already assesses and resolves it again. That cost
+     is small, and correctness is unaffected. On a made-up 20-row table with five value columns, with the decision
+     model's answers replayed, the save of 100 new cell facts made 2 embedding requests instead of 100 and took 2.1 s
+     instead of 24.5 s (medians of three runs), and a keyed re-import with 5 changed cells took 0.3 s instead of 1.2 s.
+     The stored facts and entities are the same, and every decision request replayed from the earlier run's cache.
+     Batched vectors have a cosine of at least 0.99984 with the vectors the same texts get alone, and the same request
+     sent twice agrees to at least 0.99987. In one of five searches, two facts 0.001 apart in cosine to the query trade
+     places, so the 7th of 8 hits is the other one. A call cache made before this misses once on these requests, since a
+     batch is a new request. A reply with fewer vectors than texts raises `ModelError`, since pairing vectors with facts
+     would drop the rest.
 

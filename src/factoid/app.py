@@ -473,6 +473,7 @@ class Factoid:
             _add_context(fact, context)  # after resolve: every row shares it, so it would make each row a candidate
             fact.vector = vector  # after resolve too, which looks up a cell's candidates by its words alone
             run_step(fact, "save")
+            del fact.vector  # indexed: a table's facts can be many, and each vector is large
             saved.append(fact)
         return saved
 

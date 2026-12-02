@@ -657,6 +657,9 @@ class ModelClient:
             body = {"model": model.wire_id(), "input": batch, **model.params}
             data, _ = self._post("embed", model, "/embeddings", body)
             rows = sorted(data["data"], key=lambda r: r["index"])
+            if len(rows) != len(batch):
+                raise ModelError(f"{model.name}: sent {len(batch)} texts to embed and got {len(rows)} vectors back",
+                                 model=model.name, url=model.base_url() + "/embeddings")
             out.extend(r["embedding"] for r in rows)
         return out
 

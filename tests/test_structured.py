@@ -108,6 +108,7 @@ def test_a_save_embeds_its_new_cell_facts_in_one_call(make_app, fake):
     assert len(texts) == 5 and [c for c in calls if set(c) & set(texts)] == [texts]
     stored = app.index.vectors(app.ns("facts"), [f.id for f in result.facts])
     assert [stored[f.id] for f in result.facts] == embed(texts)  # each fact keeps its own vector
+    assert not any(hasattr(f, "vector") for f in result.facts)  # the index holds it, and the returned facts do not
 
 
 def test_text_cells_go_through_extraction_with_the_row_entity_known(make_app, fake):

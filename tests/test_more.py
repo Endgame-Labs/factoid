@@ -314,6 +314,20 @@ def test_a_provider_with_no_key_and_no_base_url_says_to_set_a_key(monkeypatch, t
         client.generate("hi")
 
 
+def test_an_embedding_reply_short_of_a_vector_is_an_error(monkeypatch, tmp_path):
+    import httpx
+
+    from factoid.models import CallLog, Model, ModelClient, ModelError
+
+    monkeypatch.setenv("FACTOID_HOME", str(tmp_path))
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw_test")
+    client = ModelClient({"embed": Model("fireworks/qwen3-embedding-8b")}, CallLog(None), replay=False)
+    client._http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={
+        "data": [{"index": i, "embedding": [0.0]} for i in range(len(json.loads(r.content)["input"]) - 1)]})))
+    with pytest.raises(ModelError, match="sent 3 texts to embed and got 2 vectors back"):
+        client.embed(["a", "b", "c"])
+
+
 def test_a_base_url_alone_is_enough_and_sends_no_key(monkeypatch, tmp_path):
     import httpx
 
