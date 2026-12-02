@@ -2137,11 +2137,11 @@ All dates are 2026-11-13 unless noted.
      0.05 s at 50,000, and 0.60 s to 0.15 s at 150,000, nearly all of it BM25. On 936 searches at each size, after the
      same saves and deletes, with and without filters, the ids and fused scores matched 0.1.34's read with no BM25
      window. With its window, 0.1.34 returned fewer than `top_k` in 58 of 234 filtered BM25 searches, and those now
-     return its ids first, then more. A load read every vector before it filled the matrix, and a reload held the old matrix too. It
-     now reads 4,096 rows at a time and lets the old vectors go first. A reload's peak memory at 150,000 went from 10.0
-     GB to 4.6 GB with 4096-wide vectors here, and from 2.9 GB to 1.86 GB with 1536-wide vectors in a separate review
-     run. The first save after a load no longer copies the matrix (1.9 s). Left for later: a write from another
-     connection still reloads every vector (7 s at 150,000), because the file keeps no record of what changed, and the
-     lock is held for a whole search. A search with no filter, or a broad one, still scores every vector, and BM25
-     still visits every row that holds a query word.
+     return its ids first, then more. A load read every vector before it filled the matrix, and a reload held the old
+     matrix too. It now reads 4,096 rows at a time and lets the old vectors go first. A reload's peak memory at 150,000
+     went from 10.0 GB to 4.6 GB with 4096-wide vectors here, and from 2.9 GB to 1.86 GB with 1536-wide vectors in a
+     separate review run. The first save after a load no longer copies the matrix (1.9 s). Left for later: a write from
+     another connection still reloads every vector (7 s at 150,000), because the file keeps no record of what changed,
+     and the lock is held for a whole search. A search with no filter, or a broad one, still scores every vector, and
+     BM25 still visits every row that holds a query word.
 
