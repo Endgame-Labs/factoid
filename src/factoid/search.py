@@ -143,24 +143,6 @@ class LocalIndex(Index):
                 out.update({id_: np.frombuffer(blob, dtype=np.float32).tolist() for id_, blob in rows})
         return out
 
-    def _passes(self, attrs: dict[str, Any], filters: dict[str, Any] | None) -> bool:
-        if not filters:
-            return True
-        for key, want in filters.items():
-            have = attrs.get(key)
-            if isinstance(want, (list, tuple, set)):
-                if isinstance(have, list):
-                    if not set(have) & set(want):
-                        return False
-                elif have not in want:
-                    return False
-            elif isinstance(have, list):
-                if want not in have:
-                    return False
-            elif have != want:
-                return False
-        return True
-
     def bm25(self, namespace: str, text: str, top_k: int, filters: dict[str, Any] | None = None) -> list[str]:
         words = _FTS_WORD.findall(text)
         if not words:
@@ -254,7 +236,11 @@ class _Vectors:
         or a list) is one of the wanted values (one, or a list)."""
         ids: set[str] | None = None
         for key, want in filters.items():
-            found = set().union(*(self.having.get((key, w), ()) for w in _listed(want)))
+            wanted = _listed(want)
+            if all(isinstance(w, (str, int, float)) for w in wanted):
+                found = set().union(*(self.having.get((key, w), ()) for w in wanted))
+            else:  # None also finds a missing key, and a list or a dict has no hash: these are read row by row
+                found = {id_ for id_ in (self.at if ids is None else ids) if _passes(self.attrs[id_], {key: want})}
             ids = found if ids is None else ids & found
         return np.sort(np.fromiter((self.at[id_] for id_ in ids or ()), dtype=np.intp))
 
@@ -264,15 +250,38 @@ def _listed(value: Any) -> list[Any]:
 
 
 def _values(attrs: dict[str, Any]) -> Iterator[tuple[str, Any]]:
-    return ((key, v) for key, value in attrs.items() for v in _listed(value))
+    """Each attribute value a filter can look up by hash: a string or a number, alone or in a list."""
+    return ((key, v) for key, value in attrs.items() for v in _listed(value) if isinstance(v, (str, int, float)))
+
+
+def _passes(attrs: dict[str, Any], filters: dict[str, Any]) -> bool:
+    """A row passes when, for each key, any of its values (one, or a list) is one of the wanted values (one, or a
+    list). A missing key reads as None."""
+    for key, want in filters.items():
+        have = attrs.get(key)
+        if isinstance(want, (list, tuple, set)):
+            if isinstance(have, list):
+                if not set(have) & set(want):
+                    return False
+            elif have not in want:
+                return False
+        elif isinstance(have, list):
+            if want not in have:
+                return False
+        elif have != want:
+            return False
+    return True
 
 
 def _where(filters: dict[str, Any] | None) -> tuple[str, list[Any]]:
-    """Filters as SQL on `rows.attrs`, read as `_Vectors.passing` reads them."""
+    """Filters as SQL on `rows.attrs`, read as `_passes` reads them."""
     sql, params = "", []
     for key, want in (filters or {}).items():
-        sql += " and exists (select 1 from json_each(rows.attrs, ?) where value in (select value from json_each(?)))"
-        params += [f'$."{key}"', json.dumps(_listed(want))]
+        wanted = _listed(want)
+        sql += (" and (exists (select 1 from json_each(rows.attrs) a, json_each(iif(a.type = 'array', a.value,"
+                " json_array(a.value))) e, json_each(?) w where a.key = ? and w.value is e.value)"
+                " or (? and not exists (select 1 from json_each(rows.attrs) a where a.key = ?)))")
+        params += [json.dumps(wanted), key, None in wanted, key]
     return sql, params
 
 
