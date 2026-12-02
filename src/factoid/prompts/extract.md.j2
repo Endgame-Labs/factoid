@@ -52,6 +52,11 @@ the fact ends or is due, write it as valid_until. When the text gives a start da
 "for six months from April 1, 1999", compute the end date. Resolve relative dates against the document's date. Use
 ISO-8601 with a timezone, such as 2027-01-01T00:00:00Z. Leave either out when no exact date follows from the text.
 
+List in "secrets" each secret the passages give that lets someone in or act as someone, copied exactly: a password,
+passcode, PIN, one-time code, API key, access token, signing secret, or the secret part of a link, such as the value
+after pwd= or token=. Each one is hidden wherever the text is kept. A meeting id, a phone number, a conference id, a
+username, an email address, and a network name are not secrets.
+
 Answer with JSON only:
 {"facts": [{"text": "...", "passages": [1], "mentions": [{"name": "...", "kind": "...", "role": "subject", "aliases": []}],
-"valid_from": null, "valid_until": null}]}
+"valid_from": null, "valid_until": null}], "secrets": []}

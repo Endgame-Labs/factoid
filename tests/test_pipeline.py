@@ -249,6 +249,21 @@ def test_a_compound_near_miss_is_split(make_app, fake):
     assert dict(app.skipped_evals) == {"nli: no nli model is set; skipped": 2}
 
 
+SECRET_TEXT = "Orion's staging password is hunter2-staging, and Vega's liability to Orion is capped at $1M."
+
+
+def test_a_secret_the_extractor_names_is_hidden_wherever_factoid_keeps_text(make_app, fake):
+    app = build(make_app, fake)
+    fake.generator = lambda prompt: json.dumps({**json.loads(extractor(prompt)),
+                                                "secrets": ["hunter2-staging", "not in the text"]})
+    result = app.ingest_text(SECRET_TEXT, document_type=Contract, metadata={"signed_at": "2025-03-01T00:00:00Z"})
+    stored = app.store.document_text(result.document.id)
+    fact = Fact.get(result.facts[0].id)
+    kept = [stored, fact.text, *(q.text for q in fact.quotes), *(r["text"] for r in app.search_chunks("staging"))]
+    assert "*" * len("hunter2-staging") in fact.text and not any("hunter2" in text for text in kept)
+    assert all(stored[q.start:q.end] == q.text for q in fact.quotes)
+
+
 def test_same_claim_from_a_later_document_supersedes(make_app, fake):
     app = build(make_app, fake)
     inner = fake.choice

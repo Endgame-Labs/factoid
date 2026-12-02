@@ -149,6 +149,8 @@ class Document(Registered, ModelCalls):
         self.uri = uri
         self.title = title or self.metadata.get("title")
         self.content_hash = hashlib.sha256(text.encode()).hexdigest()
+        #: Secrets the extractor found in the text, which `redact` hides before anything is stored.
+        self.secrets: set[str] = set()
         self.id = id or (f"doc_{hashlib.sha256((uri or self.content_hash).encode()).hexdigest()[:16]}")
 
     def __repr__(self) -> str:
@@ -271,7 +273,7 @@ class ProseDocument(Document):
     """Text: emails, transcripts, contracts, memos, and articles."""
 
     STEPS: ClassVar[tuple[str, ...]] = (
-        "classify", "segment", "chunk", "situate", "extract", "replacements", "discover", "context",
+        "classify", "segment", "chunk", "situate", "extract", "redact", "replacements", "discover", "context",
         "source_datetime", "ingest",
     )
 
@@ -459,6 +461,10 @@ class ProseDocument(Document):
         items = data.get("facts") if isinstance(data, dict) else data
         if not isinstance(items, list):
             raise ExtractionError("the answer has no list of facts")
+        named = data.get("secrets") if isinstance(data, dict) and isinstance(data.get("secrets"), list) else []
+        # Short values such as "1234" would hide dates and amounts too, and a value not in the text is no secret of it.
+        self.secrets.update(s.strip() for s in named if isinstance(s, str) and len(s.strip()) >= 4
+                            and s.strip() in self.text)
         owned = {p.n: p for p in chunk.passages}
         dated = self.dated()
         out = []
@@ -495,15 +501,40 @@ class ProseDocument(Document):
             situations = app.map(lambda c: run_step(self, step, c), chunks)
             for chunk_, situation in zip(chunks, situations):
                 chunk_.situation = situation if situation is not SKIPPED else None
-        app.store.save_document(*self.record(passages, chunks))
-        app.index_chunks(self, chunks)
         batches = app.map(lambda c: run_step(self, "extract", c), chunks)
         candidates = [fact for batch in batches if batch is not SKIPPED for fact in batch]
+        run_step(self, "redact", passages, chunks, candidates)
+        app.store.save_document(*self.record(passages, chunks))
+        app.index_chunks(self, chunks)
         facts = app.process_candidates(self, candidates)
         replaced = run_step(self, "replacements", passages)
         if replaced and replaced is not SKIPPED:
             app.replace_sections(self, replaced, facts)
         return facts
+
+    def redact(self, passages: list[Passage], chunks: list[Chunk], facts: list[Fact]) -> None:
+        """Hide each secret the extractor found, with asterisks of the same length so quotes keep their offsets, in
+        the document's text, its passages and situations, and each candidate fact's sentence, quotes, and mentions."""
+        if not self.secrets:
+            return
+        found = sorted(self.secrets, key=len, reverse=True)
+
+        def hide(text: str) -> str:
+            for secret in found:
+                text = text.replace(secret, "*" * len(secret))
+            return text
+
+        self.text = hide(self.text)
+        for passage in passages:
+            passage.text = hide(passage.text)
+        for chunk in chunks:
+            chunk.situation = chunk.situation and hide(chunk.situation)
+        for fact in facts:
+            fact.text = hide(fact.text)
+            for quote in fact.quotes:
+                quote.text = quote.text and hide(quote.text)
+            for mention in fact.mentions:
+                mention.text, mention.aliases = hide(mention.text), [hide(a) for a in mention.aliases]
 
     def replacements(self, passages: list[Passage]) -> list[Replacement]:
         """Passages that say numbered sections of an earlier document are replaced, with those numbers.
