@@ -82,7 +82,7 @@ def test_local_index_indexes_again_a_file_an_older_version_writes_to_while_it_is
         db.execute("insert or replace into rows values ('facts', 'b', 'Orion ships crates', '{}', null)")
         db.execute("delete from fts where ns = 'facts' and id = 'b'")
         db.execute("insert into fts values ('facts', 'b', 'Orion ships crates')")
-    assert index.bm25("facts", "crates", 10) == ["b"]
+    assert index.bm25("facts", "crates", 10, {"x": None}) == ["b"]  # a filter reads the rows by rowid
 
 
 def test_local_index_search_after_saves_and_deletes_matches_a_fresh_load(tmp_path):
