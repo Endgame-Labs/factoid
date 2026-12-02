@@ -480,8 +480,8 @@ class ModelClient:
             raise ModelError(f"{problems[0]}; change it in settings.py")
         return model
 
-    def _post(self, workload: str, model: Model, url_path: str, body: dict[str, Any],
-              cache_kind: str | None = None) -> tuple[dict[str, Any], bool]:
+    def _post(self, workload: str, model: Model, url_path: str, body: dict[str, Any], cache_kind: str | None = None,
+              check: Callable[[dict[str, Any]], None] | None = None) -> tuple[dict[str, Any], bool]:
         # The cache key is the kind of call and the exact request; the workload only labels usage and cost.
         key = CallLog.key(cache_kind or workload, model.name, body)
         if self.replay:
@@ -546,10 +546,12 @@ class ModelClient:
         data = response.json()
         seconds = time.monotonic() - started
         tokens_in, tokens_cached, tokens_out = _usage(data)
-        self.log.put(key, workload, model.name, body, data, tokens_in, tokens_out, seconds, step=current_step())
         cost = _cost(model, tokens_in, tokens_out, tokens_cached)
         self.meter.add(workload, hit=False, input_tokens=tokens_in, output_tokens=tokens_out, seconds=seconds,
                        step=current_step(), cost=cost, full_cost=cost)
+        if check is not None:  # before the cache, so a bad reply is asked for again next time, not replayed
+            check(data)
+        self.log.put(key, workload, model.name, body, data, tokens_in, tokens_out, seconds, step=current_step())
         return data, False
 
     # -- choose: the decision model -------------------------------------------------------------------------
@@ -655,9 +657,14 @@ class ModelClient:
         for start in range(0, len(texts), 64):
             batch = texts[start:start + 64]
             body = {"model": model.wire_id(), "input": batch, **model.params}
-            data, _ = self._post("embed", model, "/embeddings", body)
-            rows = sorted(data["data"], key=lambda r: r["index"])
-            out.extend(r["embedding"] for r in rows)
+
+            def complete(data: dict[str, Any], sent: int = len(batch)) -> None:
+                if len(data["data"]) != sent:
+                    raise ModelError(f"{model.name}: sent {sent} texts to embed and got {len(data['data'])} vectors "
+                                     "back", model=model.name, url=model.base_url() + "/embeddings")
+
+            data, _ = self._post("embed", model, "/embeddings", body, check=complete)
+            out.extend(r["embedding"] for r in sorted(data["data"], key=lambda r: r["index"]))
         return out
 
     # -- rerank ---------------------------------------------------------------------------------------------

@@ -461,16 +461,19 @@ class Factoid:
             if old is not None:
                 replaces[fact.id] = old
         self.map(lambda f: run_step(f, "assess"), fresh)
+        vectors = self.client.embed([f.text for f in fresh]) if fresh else []
         resolving = bool(getattr(type(document), "resolve_cells", False))
         saved = []
-        for fact in fresh:
+        for fact, vector in zip(fresh, vectors):
             run_step(fact, "link")
             if fact.id in replaces:
                 run_step(fact, "supersede", replaces[fact.id])
             elif resolving and not self._resolve(fact, context):
                 continue
             _add_context(fact, context)  # after resolve: every row shares it, so it would make each row a candidate
+            fact.vector = vector  # after resolve too, which looks up a cell's candidates by its words alone
             run_step(fact, "save")
+            del fact.vector  # indexed: a table's facts can be many, and each vector is large
             saved.append(fact)
         return saved
 
