@@ -744,8 +744,8 @@ class Factoid:
         so ids saved elsewhere keep working. Same sentence, or the same traits, a shared quote, a close embedding, and
         every number the old fact states. Extraction rewords sentences from run to run, so matching on the sentence
         alone keeps few ids. A piece of a split old fact ("80" of "80 of 118") embeds close to it and shares its quote,
-        and the numbers keep it from taking the id. Quotes match by the hash of their text, which the store keeps
-        whether or not it keeps the text."""
+        and the numbers keep this match from giving it the id; resolve's "duplicate" verdict still can. Quotes match
+        by the hash of their text, which the store keeps whether or not it keeps the text."""
         previous = self._revising.get(document.id, {})
         if not previous or not facts:
             return
