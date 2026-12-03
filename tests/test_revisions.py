@@ -255,3 +255,96 @@ def test_a_repeat_that_links_no_entity_confirms_the_stored_fact(make_app, fake):
     fact = app.ingest_text(renews, document_type=Contract, metadata=META, uri="a.txt").facts[0]
     app.ingest_text(renews, document_type=Contract, metadata=META, uri="b.txt")
     assert sorted(_witnesses(app, fact.id)) == ["a.txt", "b.txt"] and app.stats()["facts"] == {"current": 1}
+
+
+def _fail_once_a_fact_is_saved(app, fake):
+    """Make the decision model fail at the first resolve question asked once this ingest has saved a fact."""
+    inner = fake.choice
+    before = app.store.one("select count(*) as n from facts")["n"]
+
+    def choice(question, state, name):
+        if name.startswith("F") and app.store.one("select count(*) as n from facts")["n"] > before:
+            raise RuntimeError("the decision model is down")
+        return inner(question, state, name)
+
+    fake.choice = choice
+    return inner
+
+
+def test_an_ingest_that_fails_part_way_leaves_none_of_its_facts_current(make_app, fake):
+    app = build(make_app, fake)
+    inner = _fail_once_a_fact_is_saved(app, fake)
+    with pytest.raises(RuntimeError):
+        _ingest(app, CAP + "\n\n" + ASSIGN)
+    rows = app.store.query("select status from facts")
+    assert rows and {r["status"] for r in rows} == {"replaced"}  # one was saved before the failure, and rolled back
+    assert not app.search_facts("liability cap")
+    fake.choice = inner
+    again = _ingest(app, CAP + "\n\n" + ASSIGN)
+    assert not again.unchanged and {Fact.get(f.id).status for f in again.facts} == {"current"}
+
+
+def test_a_document_read_again_keeps_its_facts_when_the_new_ingest_fails(make_app, fake):
+    app = build(make_app, fake)
+    first = _ingest(app, CAP + "\n\n" + ASSIGN)
+    inner = _fail_once_a_fact_is_saved(app, fake)
+    second = CAP.replace("$1M", "$3M") + "\n\n" + ASSIGN + "\n\nVega will deliver monthly to Orion."
+    with pytest.raises(RuntimeError):
+        _ingest(app, second)
+    assert {Fact.get(f.id).status for f in first.facts} == {"current"}
+    assert {f.id for f in app.list_facts()} - {f.id for f in first.facts} <= {
+        r["id"] for r in app.store.query("select id from facts where status = 'replaced'")}
+    fake.choice = inner
+    again = _ingest(app, second)  # the next read starts afresh
+    assert {Fact.get(f.id).status for f in again.facts} == {"current"}
+    assert {h.fact.text for h in app.search_facts("Vega Orion", top_k=20)} == {f.text for f in again.facts}
+
+
+def test_a_failed_ingest_changes_no_other_documents_facts(make_app, fake):
+    from test_pipeline import _answer, _cap
+
+    app = build(make_app, fake)
+    _answer(fake, "supersedes", "$2M", "$1M")
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    inner = fake.choice
+
+    def choice(question, state, name):  # the second fact's resolve fails, after the first superseded `old`
+        if name.startswith("F") and "monthly" in state["new_fact"]["text"]:
+            raise RuntimeError("the decision model is down")
+        return inner(question, state, name)
+
+    fake.choice = choice
+    with pytest.raises(RuntimeError):
+        _cap(app, "Vega's liability to Orion is capped at $2M.\n\nVega will deliver monthly to Orion.",
+             "2026-10-03T00:00:00Z", "b.txt")
+    assert Fact.get(old.id).status == "current" and not app.store.relations(old.id)
+
+
+def test_facts_an_interrupted_ingest_left_pending_are_replaced_when_the_document_is_read_again(make_app, fake):
+    app = build(make_app, fake)
+    first = _ingest(app, CAP + "\n\n" + ASSIGN)
+    left = first.facts[0].id
+    app.store.set_fields(left, status="pending")  # as a process killed before its ingest ended leaves it
+    app.store.finish_document(first.document.id, None)
+    app.ingest_text(CAP + "\n\n" + ASSIGN, document_type=Contract, metadata=META, uri="supply.txt")
+    assert app.store.fact_row(left)["status"] != "pending"
+
+
+def test_a_failed_ingest_adds_no_quotes_to_a_fact_it_repeated(make_app, fake):
+    from test_pipeline import _answer, _cap
+
+    app = build(make_app, fake)
+    _answer(fake, "duplicate", "$1M", "$1M")
+    old = _cap(app, "Vega's liability to Orion is capped at $1M.", "2025-03-01T00:00:00Z", "a.txt").facts[0]
+    inner = fake.choice
+
+    def choice(question, state, name):  # the second fact's resolve fails, after the first confirmed `old`
+        if name.startswith("F") and "monthly" in state["new_fact"]["text"]:
+            raise RuntimeError("the decision model is down")
+        return inner(question, state, name)
+
+    fake.choice = choice
+    with pytest.raises(RuntimeError):
+        _cap(app, "Vega's liability to Orion is capped at $1M.\n\nVega will deliver monthly to Orion.",
+             "2025-06-01T00:00:00Z", "b.txt")
+    assert {q["document_id"] for q in app.store.quotes(old.id)} == {old.document_id}
