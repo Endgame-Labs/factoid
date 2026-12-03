@@ -85,6 +85,22 @@ def test_rows_link_by_key_set_properties_and_cite_cells(make_app, fake):
     assert fact.valid_from.year == 2026 and not fake.prompts  # no generation for templated cells
 
 
+def test_a_reimport_that_fails_after_its_cells_keeps_the_values_they_change(make_app, fake):
+    app = build(make_app, fake)
+    app.ingest(Raw(REGISTER, uri="register.csv"))
+    changed = REGISTER.replace("50000,,x1,2026-01-05", "65000,,x1,2026-03-01").replace(
+        "120000,,x2", "120000,Renewal talks start in May.,x2")
+
+    def broken(prompt):  # the notes column is read after the cells are saved
+        raise RuntimeError("the model is down")
+
+    fake.generator = broken
+    with pytest.raises(RuntimeError):
+        app.ingest(Raw(changed, uri="register.csv"))
+    statuses = {f.text: f.status for f in app.list_facts()}
+    assert statuses["Contract C-1 with Vega Corp is worth $50000 a year."] == "current"
+    assert statuses["Contract C-1 with Vega Corp is worth $65000 a year."] == "replaced"
+
 def test_reimport_supersedes_a_changed_value_by_rule(make_app, fake):
     app = build(make_app, fake)
     app.ingest(Raw(REGISTER, uri="register.csv"))

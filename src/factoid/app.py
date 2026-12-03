@@ -145,6 +145,10 @@ class Factoid:
         self._revising: dict[str, dict[str, str]] = {}  # by document: the old revision's standing fact ids by text
         # By document being revised: standing facts its earlier version confirmed, with this version's confirmations.
         self._witnessed: dict[str, dict[str, list[tuple[Fact, list[Mention]]]]] = {}
+        # By document being ingested: its new facts, saved as `pending`, and the changes they make to stored facts,
+        # which land together when the ingest ends (`_commit`), or never when it fails (`_roll_back`).
+        self._pending: dict[str, list[Fact]] = {}
+        self._later_changes: dict[str, list[Callable[[], Any]]] = {}
         self._pool = ThreadPoolExecutor(max_workers=max(1, settings.concurrency))
         use(self)
 
@@ -269,9 +273,16 @@ class Factoid:
         # Documents can ingest in parallel threads, so rejects and duplicates are kept by document.
         before = len(self.rejected)
         self._duplicates.pop(item.id, None)
-        self.begin_revision(item)
-        facts = run_step(item, "ingest", self)
-        facts = [] if facts is SKIPPED else facts
+        self._pending[item.id], self._later_changes[item.id] = [], []
+        try:
+            self._drop_pending(item.id, "an earlier ingest of its document did not finish")
+            self.begin_revision(item)
+            facts = run_step(item, "ingest", self)
+            facts = [] if facts is SKIPPED else facts
+        except BaseException:
+            self._roll_back(item.id)
+            raise
+        self._commit(item.id)
         self.finish_revision(item)
         self.store.finish_document(item.id, item.content_hash)
         rejected = [r for r in self.rejected[before:] if r.document_id == item.id]
@@ -282,6 +293,39 @@ class Factoid:
                     metadata: dict[str, Any] | None = None, uri: str | None = None,
                     title: str | None = None) -> IngestResult:
         return self.ingest(Raw(text, dict(metadata or {}), uri=uri, title=title), document_type=document_type)
+
+    def _later(self, document_id: str | None, change: Callable[[], Any]) -> None:
+        """Make a change to stored facts when the ingest of `document_id` ends, so its facts and what they change land
+        together, or now when that document is not being ingested."""
+        changes = self._later_changes.get(document_id or "")
+        if changes is None:
+            change()
+        else:
+            changes.append(change)
+
+    def _commit(self, document_id: str) -> None:
+        """The ingest ended: its changes to stored facts are made, in order, and each new fact still `pending` takes
+        the status it was saved with, `current` or `contradicted`."""
+        for change in self._later_changes.pop(document_id, []):
+            change()
+        pending = self._pending.pop(document_id, [])
+        rows = {r["id"]: r for r in self.store.fact_rows([f.id for f in pending])}
+        for fact in pending:
+            if fact.id in rows and rows[fact.id]["status"] == "pending":  # a later fact may have changed it
+                self.store.set_fields(fact.id, status=fact.status)
+
+    def _roll_back(self, document_id: str) -> None:
+        """The ingest failed or was stopped: its new facts are replaced, none of their changes is made, and a document
+        read again keeps its earlier facts as they were."""
+        self._later_changes.pop(document_id, None)
+        self._pending.pop(document_id, None)
+        self._revising.pop(document_id, None)
+        self._witnessed.pop(document_id, None)
+        self._drop_pending(document_id, "its ingest did not finish")
+
+    def _drop_pending(self, document_id: str, reason: str) -> None:
+        for fact_id in self.store.fact_ids(document_id=document_id, status="pending"):
+            self.store.replace_fact(fact_id, None, reason, _fmt(now()))
 
     def index_chunks(self, document: Document, chunks: list[Any]) -> None:
         if not chunks:
@@ -388,18 +432,26 @@ class Factoid:
             outcome = [o for o in outcome if o[1].id not in old or (o[1].id in shared and o[0] != "duplicate")]
         duplicate = next((other for answer, other, _ in outcome if answer == "duplicate"), None)
         if duplicate is not None:
-            self._confirm(duplicate, fact, context)
             self._duplicates[fact.document_id] += 1
-            if type(fact).duplicate_applies_changes:
-                self._apply_changes_as(duplicate, fact, outcome)
+            self._later(fact.document_id, lambda: self._confirm_as(duplicate, fact, context, outcome))
             return False
+        self._later(fact.document_id, lambda: self._apply(fact, outcome))
+        return True
+
+    def _confirm_as(self, duplicate: Fact, fact: Fact, context: list[Mention],
+                    outcome: list[tuple[str, Fact, float]]) -> None:
+        self._confirm(duplicate, fact, context)
+        if type(fact).duplicate_applies_changes:
+            self._apply_changes_as(duplicate, fact, outcome)
+
+    def _apply(self, fact: Fact, outcome: list[tuple[str, Fact, float]]) -> None:
+        """Resolve's answers for a new fact: it supersedes, ends, corrects, or contradicts each stored fact."""
         for answer, other, _ in outcome:
             step = {"supersedes": "supersede", "ends": "end", "corrects": "correct",
                     "contradicts": "contradict"}[answer]
             run_step(fact, step, other)
             if answer != "contradicts":
                 self._settle_pairs(other.id, how="evidence", by=fact.id, answer=answer)
-        return True
 
     def _apply_changes_as(self, confirmed: Fact, fact: Fact, outcome: list[tuple[str, Fact, float]]) -> None:
         """A duplicate's other changes, made by the stored fact it confirms, dated at the duplicate's date."""
@@ -455,7 +507,7 @@ class Factoid:
             old = stored.get((str(cell["key"]), str(cell["column"])))
             if old is not None and old.text == fact.text:
                 self._duplicates[fact.document_id] += 1
-                self._add_stored_context(old, context, replace=True)
+                self._later(document.id, lambda old=old: self._add_stored_context(old, context, replace=True))
                 continue
             fresh.append(fact)
             if old is not None:
@@ -467,7 +519,7 @@ class Factoid:
         for fact, vector in zip(fresh, vectors):
             run_step(fact, "link")
             if fact.id in replaces:
-                run_step(fact, "supersede", replaces[fact.id])
+                self._later(document.id, lambda fact=fact: run_step(fact, "supersede", replaces[fact.id]))
             elif resolving and not self._resolve(fact, context):
                 continue
             _add_context(fact, context)  # after resolve: every row shares it, so it would make each row a candidate
@@ -513,15 +565,15 @@ class Factoid:
                     if mine is not None and theirs is not None and theirs >= mine:
                         continue
                     if deleted_only and instruction:
-                        run_step(instruction[0], "end", old)
+                        self._later(document.id, lambda new=instruction[0], old=old: run_step(new, "end", old))
                         retired += 1
                         continue
                     best = self._replacing_fact(old, candidates, section, require=partial)
                     if best is not None:
-                        run_step(best, "supersede", old)
+                        self._later(document.id, lambda new=best, old=old: run_step(new, "supersede", old))
                         retired += 1
                     elif not partial and instruction:
-                        run_step(instruction[0], "end", old)
+                        self._later(document.id, lambda new=instruction[0], old=old: run_step(new, "end", old))
                         retired += 1
         return retired
 
@@ -666,16 +718,21 @@ class Factoid:
         }
         if getattr(fact, "restated", False):
             row["restated"] = "the same fact in a new version of its document"
+        pending = self._pending.get(fact.document_id or "")
+        if pending is not None and "restated" not in row:  # current when its document's ingest ends
+            row["status"] = "pending"
         quotes = [vars(q) for q in fact.quotes]
         mentions = [{k: v for k, v in vars(m).items() if k != "keys"} for m in fact.mentions]
         self.store.save_fact(row, quotes, mentions)
         stored = self.load_fact(fact.id) if "restated" in row else None
         if stored is not None:  # a restated fact keeps other documents' quotes and context
             fact.quotes, fact.mentions = stored.quotes, stored.mentions
+        if row["status"] == "pending":
+            pending.append(fact)
         self._index_fact(fact)
         for old_id in getattr(fact, "replaces", []):
-            self.store.replace_fact(old_id, fact.id, "changed in a new version of its document",
-                                    _fmt(fact.source_datetime or now()))
+            self._later(fact.document_id, lambda old_id=old_id: self.store.replace_fact(
+                old_id, fact.id, "changed in a new version of its document", _fmt(fact.source_datetime or now())))
         fact.replaces = []
 
     #: How alike (cosine) a re-extracted fact and an old one must be for the new one to take the old id.
@@ -1053,7 +1110,7 @@ class Factoid:
         out = []
         for fact_id, _ in hits:
             other = None if fact_id in revising else self.load_fact(fact_id)
-            if other is not None and other.status in ("current", "contradicted"):
+            if other is not None and other.status in ("current", "contradicted", "pending"):  # its own document's
                 out.append(other)
                 if len(out) == limit:
                     break
@@ -1073,7 +1130,9 @@ class Factoid:
             if fact_id == fact.id:
                 continue
             other = self.load_fact(fact_id)
-            if other is None or other.status not in ("current", "contradicted"):
+            if other is None or other.status not in ("current", "contradicted", "pending"):
+                continue
+            if other.status == "pending" and other.document_id != fact.document_id:  # another ingest's, not yet in
                 continue
             revising = other.id in self._revising.get(fact.document_id or "", {}).values()
             if other.document_id == fact.document_id and not revising:
@@ -1115,6 +1174,8 @@ class Factoid:
             if fact is None:
                 continue
             # with as_of, a superseded or ended fact still counts if it was valid then
+            if fact.status == "pending":  # its document's ingest has not ended
+                continue
             if not include_retired and fact.status not in ("current", "contradicted") and (
                     as_of is None or fact.status not in ("superseded", "ended") or fact.valid_until is None):
                 continue

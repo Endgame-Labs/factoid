@@ -812,6 +812,25 @@ work and needs evals before any claim about its quality.
   plain turbopuffer queries with no custom server-side scoring.
 - The floor and the over-fetch factor are eval results.
 
+### An ingest lands whole
+
+**Decided** (Kyle, 2026-12-02, on issue #47; proposed by Dustin Larimer; decision 155): **one ingest's facts become
+current together, or not at all.**
+
+- A fact that an ingest saves is `pending` until the ingest ends. Search, lists, and stats leave it out. While the
+  ingest runs, its own document's later facts are checked against it, as against any fact the document saved earlier.
+- What its facts change in stored facts waits for the end too: supersede, end, correct, contradict, a duplicate's
+  confirmation, a new version's `replaces`, and a table cell's supersede by rule. When the ingest ends, those changes
+  are made in the order they were decided, hooks and all, and each fact still `pending` takes the status it was saved
+  with, `current` or `contradicted`, with a `fact.updated` event.
+- An ingest that fails or is stopped replaces its `pending` facts, with `fact.replaced` events that say it did not
+  finish, and makes none of their changes. A document read again keeps its earlier facts, and what they confirmed, as
+  they were. A process killed mid-ingest leaves its facts `pending`, so still out of reads, and the next ingest of the
+  document replaces them first.
+- Not rolled back: entities that linking made, the chunks indexed for chunk search, and a restated fact, which a new
+  version saves in place under its old id. The document's new text stays stored with no hash, so the next run reads
+  it again.
+
 
 ## 9. Model calls and prompts
 
@@ -1538,7 +1557,7 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   supersession 1 of 2. Details are in `examples/legal/README.md`.
 - **Default decision model** (decision 139): `typesafe/jev-1.14.0`, in `settings.py`, the `jev` preset, and the
   example apps.
-- **PyPI:** 0.1.35 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
+- **PyPI:** 0.1.36 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
 - **Landing page** (decisions 124, 126, 131, 136, and 141): Jinja templates in `site/` with one shared header, nav, and
   footer, served by Flask while you work and built to self-contained static pages (`site/app.py`). Hosted on GitHub
   Pages at https://endgame-labs.github.io/factoid/; `.github/workflows/pages.yml` builds and publishes it on every
@@ -2144,4 +2163,12 @@ All dates are 2026-11-13 unless noted.
      another connection still reloads every vector (7 s at 150,000), because the file keeps no record of what changed,
      and the lock is held for a whole search. A search with no filter, or a broad one, still scores every vector, and
      BM25 still visits every row that holds a query word.
+155. Decided (Kyle, 2026-12-02, on issue #47; proposed by Dustin Larimer): an ingest lands whole ("An ingest lands
+     whole" in "Pipeline"). An ingest checked and saved its facts one at a time and set the document's hash only at
+     the end, so one that failed part-way left the facts saved so far current: a 75 KB document read as 254 facts from
+     its first few tenths for about four hours. Now its facts are `pending` until it ends, the changes they make to
+     stored facts wait with them, and a failure replaces them and makes none of those changes. Deferring the changes,
+     not only the new facts' status, keeps an older fact current until the fact that supersedes it lands, instead of
+     leaving neither. Rolled back by replacing, not deleting, so the event log keeps what happened. No new column or
+     event type, and no model calls.
 

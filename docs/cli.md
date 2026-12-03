@@ -56,7 +56,8 @@ factoid entities split ENTITY --facts IDS --name NAME [--key k=v]     # move cho
   tokens. For decision calls, it also lists the questions asked. Eval scorecards have the same counts under
   `usage.by_step`.
 - `facts list` prints facts in the order added, with ids and traits (`--limit 0` lists all). `--status` is `current`
-  (the default), `superseded`, `ended`, `corrected`, `contradicted`, `replaced`, `retracted`, or `all`.
+  (the default), `superseded`, `ended`, `corrected`, `contradicted`, `replaced`, `retracted`,
+  `pending`, or `all`.
 - `search` returns facts, or source chunks with `--chunks`. The score orders results: keyword and vector ranks fused
   with reciprocal rank fusion, times how likely the fact is still valid now or at `--as-of`. It is not a similarity;
   values near 0.03 are normal. No reranker runs unless `settings.py` sets a `rerank` model.

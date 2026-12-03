@@ -2,6 +2,17 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
+## 0.1.36 (2026-12-03)
+
+- **An ingest lands whole.** A document whose ingest failed part-way left the facts saved so far current, so readers
+  used part of a document as if it were whole until the next run finished it. Now an ingest's facts are `pending`
+  until it ends, and what they change in stored facts (supersede, end, correct, contradict, a duplicate's
+  confirmation, and a new version's replacements) waits with them. When it ends, the changes are made in order and
+  the facts become current together. When it fails or is stopped, its facts are replaced with a `fact.replaced` event
+  that says it did not finish, none of their changes is made, and a document read again keeps its earlier facts. A
+  process killed mid-ingest leaves its facts `pending`, out of every read, and the next ingest of the document
+  replaces them. Hooks on those changes now run when the ingest ends. Issue #47.
+
 ## 0.1.35 (2026-12-02)
 
 - **A structured save embeds its new cell facts in one call.** Saving 100 new cell facts makes 2 embedding requests,
