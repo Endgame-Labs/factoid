@@ -94,6 +94,24 @@ def test_the_judge_says_what_changed_and_what_is_restated(make_app, fake):
     assert app.store.events_for(old_assign.id)[-1]["type"] == "fact.restated"
 
 
+def test_a_piece_of_a_split_fact_does_not_take_its_id(make_app, fake):
+    app = build(make_app, fake)
+    share = "Vega handled 80 of 118 orders for Orion in October."
+    old = _ingest(app, share + "\n\n" + ASSIGN).facts
+    old_share = next(f for f in old if f.text == share)
+
+    def split(prompt):  # the new version reads the share as two facts, each citing its sentence
+        facts = json.loads(extractor(prompt))["facts"]
+        whole = next(f for f in facts if f["text"] == share)
+        pieces = [{**whole, "text": share.replace("80 of 118", n)} for n in ("80", "118")]
+        return json.dumps({"facts": [f for f in facts if f is not whole] + pieces})
+
+    fake.generator = split
+    new = _ingest(app, share + "\n\n" + ASSIGN + "\n\nVega will deliver monthly to Orion.", "2025-06-01T00:00:00Z")
+    assert old_share.id not in {f.id for f in new.facts if "orders" in f.text}
+    assert Fact.get(old_share.id).text == share and Fact.get(old_share.id).status == "replaced"
+
+
 class Note(Contract):
     """A note about one or more accounts, named in its metadata."""
 

@@ -1301,10 +1301,10 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
     every fact was retracted and re-added under a new id. The document's hash is saved only when its ingest finishes,
     so a run that fails halfway (a missing key, a timeout, or Ctrl+C) is ingested again next time.
   - Re-ingesting a changed document still retracts its facts, and a new fact that says the same thing takes the old
-    id (event `fact.restored`): the same sentence, or the same traits, a shared quote, and embeddings at least 0.85
-    alike (`Factoid.reuse_similarity`). Extraction rewords a sentence from run to run, so the same-sentence rule alone
-    kept 2 of 6 ids on the sample after an edit; with embeddings it kept all 6. This is what `docs/archive/documents.md`
-    promised. Since 0.1.8 (decision 112), resolve against the old revision is built, and old facts are `replaced`,
+    id (event `fact.restored`): the same sentence, or the same traits, a shared quote, embeddings at least 0.85
+    alike (`Factoid.reuse_similarity`), and every number the old fact states (decision 157). Extraction rewords a
+    sentence from run to run, so the same-sentence rule alone kept 2 of 6 ids on the sample after an edit; with
+    embeddings it kept all 6. This is what `docs/archive/documents.md` promised. Since 0.1.8 (decision 112), resolve against the old revision is built, and old facts are `replaced`,
     not retracted, only after the new version's facts are saved.
   - `ingest` and `eval` say in words how many calls were replayed from `.factoid/calls.db`, and that `--fresh` calls
     the models again. `ingest` has `--fresh` too. The cache records which Factoid (version and commit) saved each
@@ -2186,6 +2186,21 @@ All dates are 2026-11-13 unless noted.
      6 of 6 on each model, before and after. A first wording ("as many sentences as the fact holds claims, and one if
      it holds one") kept wholes as well but left 2 of 6 such facts whole on Jev 1.14.0, and was dropped. A repair
      prompt change makes cached repair calls miss once.
+157. Proposed (Dustin Larimer, 2026-12-03): a fact's id keeps its numbers ("From a first-run walkthrough" in
+     "Implementation status"). When a document is saved again, a new fact took an old fact's id on the same traits, a
+     shared quote, and embeddings at least 0.85 alike. A piece of a split fact meets all three: on a re-save where "the
+     office handled 80 of 118 requests" came back as "handled 80" and "handled 118", one piece took the old id in 9 of 9
+     runs on each of Jev 1.13.0 and 1.14.0 (3 notes, 3 runs), and on Jev 1.13.0 it was "handled 118" in 3 of 3 for one
+     note. Readers saw the fact under that id change its meaning. Now a new fact takes an old id only if it states every
+     number the old one states, as digits, with commas ignored: 0 of 9 on Jev 1.13.0 after, while the notes' other facts
+     kept their ids. Weighed against two other rules, in a simulation that read 12 notes' facts again from run to run
+     (153 id reuses today): the same numbers on both sides drops 17, most of them a date or "Q3" added or dropped in
+     rewording; one old fact matched by several new ones keeps none of them, which drops 28, among them consistent
+     splits whose pieces embed alike, and it misses a split where only one piece clears 0.85. Every number drops 9: 3
+     that changed meaning ("3 of the 5 sites" to "3 sites", "45 of 60" to "60 in total") and 6 rewordings that dropped a
+     date or "Q3" or wrote a number as a word. A dropped id is the ordinary outcome, the old fact replaced and the new
+     one added, as for any fact below 0.85. A new fact that adds a number (a date, or a merge of "80" and "118" into "80
+     of 118") can still take the id. No model calls.
 159. Decided (Kyle, 2026-12-05, on PR #49's question from Dustin Larimer): a document's text at a revision is a public
      read. `Factoid.document_text(id, revision=None)` and `GET /documents/<id>/text?revision=n` return the current
      text, or an earlier version's by number, so an app can check a fact against the passage its quote came from.

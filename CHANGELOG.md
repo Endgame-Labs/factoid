@@ -13,6 +13,10 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   keeps both values in one sentence. With every candidate sent to the split repair, on 10 short notes, 3 runs each,
   the part kept its whole in 30 of 30 cases on Jev 1.13.0 and 1.14.0, up from 20 of 30, and facts that state two
   claims were still split.
+- **A fact's id keeps its numbers.** When a document was saved again, a piece of a split fact could take the old
+  fact's id, so "handled 80 of 118 requests" read as "handled 118 requests" under the same id. Now a new fact takes an
+  old fact's id only if it states every number the old one states. A rewording that drops a number, such as a date,
+  gets a new id, and the old fact is replaced.
 
 ## 0.1.36 (2026-12-03)
 
