@@ -1514,8 +1514,9 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   with a later document's version superseding at 0.7, and giving the "useful" check the fact class's guidance. It
   aimed at a restructured payment clause in the held-out NEON chain. It did not catch that clause, raised false
   supersessions (signature and date facts), and broke 4 of 12 checks on the sample deal.
-- **Repair splits on an atomic failure**: a fact that failed the atomic check states several claims, so repair must
-  split it rather than reword it.
+- **Repair splits on an atomic failure**: a fact that failed the atomic check states several claims, so repair splits
+  it rather than reword it. A part of a whole, a ratio, or a change from one value to another is one claim and keeps
+  both values in one sentence, so a fact that states only that stays one sentence (decision 156).
 - **Grounded repair** (decision 129): a fact that fails `grounded` gets one repair that trims it to what its passages
   say, on by default. `DecisionFloors(repair_grounded=False)` turns it off.
 - **List prices** (decision 135): `src/factoid/prices.json` holds dollars per million input, cached input, and output
@@ -2171,6 +2172,20 @@ All dates are 2026-11-13 unless noted.
      not only the new facts' status, keeps an older fact current until the fact that supersedes it lands, instead of
      leaving neither. Rolled back by replacing, not deleting, so the event log keeps what happened. No new column or
      event type, and no model calls.
+156. Proposed (Dustin Larimer, 2026-12-03): a repair keeps a part with its whole ("Repair splits on an atomic
+     failure" in "Implementation status"). The split repair was told to write at least two sentences, so a fact such as
+     "the clinic handled 80 of 118 requests" came back as "handled 80 requests" and "there were 118 requests", or
+     with the "of 118" dropped, and the second checks kept the pieces. The repair now treats a part of a whole, a
+     ratio, or a change from one value to another as one claim, keeps both values in its sentence, splits off anything
+     else the fact says, and leaves a fact with one claim as one sentence. Measured with every extracted candidate
+     forced to fail "atomic", on 10 made-up support notes that each state a part of a whole and 2 notes that update a
+     count, 3 runs on each of Jev 1.13.0 and 1.14.0 (30 part-of-whole candidates a model): before, the part kept its
+     whole in 20 of 30 on each model and the repair wrote one sentence for 1 and 4; after, 30 of 30 on each, with one
+     sentence for 24 and 24. No piece gave the whole to the part's subject, before or after. The two notes whose fact
+     states two claims (a change and what it was mostly made of, a count and what happens to the rest) were split in
+     6 of 6 on each model, before and after. A first wording ("as many sentences as the fact holds claims, and one if
+     it holds one") kept wholes as well but left 2 of 6 such facts whole on Jev 1.14.0, and was dropped. A repair
+     prompt change makes cached repair calls miss once.
 159. Decided (Kyle, 2026-12-05, on PR #49's question from Dustin Larimer): a document's text at a revision is a public
      read. `Factoid.document_text(id, revision=None)` and `GET /documents/<id>/text?revision=n` return the current
      text, or an earlier version's by number, so an app can check a fact against the passage its quote came from.
