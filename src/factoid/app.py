@@ -360,19 +360,16 @@ class Factoid:
             fact.vector = vector
             fact.similar = self._similar_facts(fact, vector, limit=3)
 
-        def check(fact: Fact) -> list[Fact]:
-            group = self._evaluate(fact)
-            for one in group:
-                run_step(one, "assess")
-            return group
-
         if document.id in self._revising:  # reusing old ids needs every checked fact at once
-            passed = [f for group in self.map(self._evaluate, kept) for f in group]
+            firsts = self.map(self._first_check, kept)
+            repairs = self._repair_all(kept, firsts)
+            passed = [f for group in self.map(lambda n: self._after_repair(kept[n], *firsts[n], repairs[n]),
+                                              range(len(kept))) for f in group]
             self.map(lambda f: run_step(f, "assess"), passed)
             self._reuse_ids(document, passed)
-            checked = (group for group in [passed])
+            checked: Any = (group for group in [passed])
         else:  # each fact is linked, resolved, and saved, in order, once it and every fact before it is checked
-            checked = self.imap(check, kept)
+            checked = self._check_in_windows(kept)
         saved = []
         context = self._context_mentions(document)
         with closing(checked):  # a failure here cancels the checks not yet started
@@ -619,14 +616,121 @@ class Factoid:
         A failed candidate that a rewording can fix gets one repair, and is dropped if the repair fails. A passing
         candidate below a target gets one repair too, and keeps its own wording if the repair misses the target.
         """
+        result, asked = self._first_check(fact)
+        texts = run_step(fact, "repair", asked) if asked is not None else None
+        return self._after_repair(fact, result, asked, texts)
+
+    def _first_check(self, fact: Fact) -> tuple[Any, EvalResult | None]:
+        """The fact's checks, and what to ask its repair: its failures, or the targets it fell short of. None when it
+        needs no repair."""
         result = run_step(fact, "evaluate")
         if result is SKIPPED:
-            return [fact]
-        attempts: list[dict[str, Any]] = []
+            return result, None
         polish = result.passed and bool(result.short)
         if (polish or (not result.passed and result.near_miss)) and type(fact).repair_enabled:
-            asked = EvalResult(passed=False, scores=result.scores, failed=result.short) if polish else result
-            texts = run_step(fact, "repair", asked)
+            return result, EvalResult(passed=False, scores=result.scores, failed=result.short) if polish else result
+        return result, None
+
+    def _check_in_windows(self, facts: list[Fact]) -> Generator[list[Fact]]:
+        """Check, repair, and assess each fact, and yield what to keep from each, in order. Near misses close together
+        in the document share a repair call (issue #38), so a fact's repair waits for the facts in its window (see
+        `_windows`) to be checked, and nothing else does: earlier facts are still saved while later ones are checked.
+        """
+        if len(facts) <= 1:
+            for fact in facts:
+                group = self._evaluate(fact)
+                for one in group:
+                    run_step(one, "assess")
+                yield group
+            return
+        windows = _windows(facts)
+        window_of = {n: w for w, members in enumerate(windows) for n in members}
+        firsts: list[Any] = [None] * len(facts)
+        repairs: list[Any] = [None] * len(facts)
+
+        def submit(fn: Callable[[Any], Any], item: Any) -> Any:
+            def run(item: Any) -> Any:
+                with _active(self):
+                    return fn(item)
+            return self._pool.submit(contextvars.copy_context().run, run, item)
+
+        # Submitted in this order, so a task only ever waits on tasks submitted before it: the pool runs them first.
+        first = [submit(self._first_check, fact) for fact in facts]
+
+        def repair(w: int) -> None:
+            members = windows[w]
+            for n in members:
+                firsts[n] = first[n].result()
+            fixed = self._repair_all([facts[n] for n in members], [firsts[n] for n in members], parallel=False)
+            for n, texts in zip(members, fixed):
+                repairs[n] = texts
+
+        repaired = [submit(repair, w) for w in range(len(windows))]
+
+        def finish(n: int) -> list[Fact]:
+            result, asked = first[n].result()
+            if asked is not None:
+                repaired[window_of[n]].result()
+            group = self._after_repair(facts[n], result, asked, repairs[n])
+            for one in group:
+                run_step(one, "assess")
+            return group
+
+        done = [submit(finish, n) for n in range(len(facts))]
+        try:
+            for future in done:
+                yield future.result()
+        finally:
+            for future in [*done, *repaired, *first]:
+                future.cancel()
+
+    def _repair_all(self, facts: list[Fact], firsts: list[tuple[Any, EvalResult | None]],
+                    parallel: bool = True) -> list[Any]:
+        """Each fact's repair, or None when it needs none. Near misses of one class in one window (see `_windows`)
+        share one call, up to the class's `repair_batch`; any other repair, and any fact the shared answer leaves out,
+        gets its own call."""
+        out: list[Any] = [None] * len(facts)
+        needed = [n for n, (_, asked) in enumerate(firsts) if asked is not None]
+        groups: list[list[int]] = []
+        for window in _windows([facts[n] for n in needed]):
+            open_groups: dict[type[Fact], list[int]] = {}
+            for n in (needed[k] for k in window):
+                fact = facts[n]
+                klass, doc = type(fact), fact.document
+                if not klass.repairs_together() or doc is None or getattr(type(doc), "repair_prompt", None) is not None:
+                    groups.append([n])
+                    continue
+                group = open_groups.get(klass)
+                if group is None or len(group) >= klass.repair_batch:
+                    group = open_groups[klass] = []
+                    groups.append(group)
+                group.append(n)
+
+        def repair(group: list[int]) -> None:
+            if len(group) > 1:
+                with labelled("repair"):
+                    answers = type(facts[group[0]]).repair_together([facts[n] for n in group],
+                                                                    [firsts[n][1] for n in group])
+                for n, texts in zip(group, answers):
+                    out[n] = texts
+            for n in group:
+                if out[n] is None:
+                    out[n] = run_step(facts[n], "repair", firsts[n][1])
+
+        if parallel:
+            self.map(repair, groups)
+        else:
+            for group in groups:
+                repair(group)
+        return out
+
+    def _after_repair(self, fact: Fact, result: Any, asked: EvalResult | None, texts: Any) -> list[Fact]:
+        """Check the repair's sentences and choose what to keep: see `_evaluate`."""
+        if result is SKIPPED:
+            return [fact]
+        polish = result.passed and bool(result.short)
+        attempts: list[dict[str, Any]] = []
+        if asked is not None:
             repaired = []
             for text in ([] if texts is SKIPPED else texts or []):
                 candidate = fact.copy(" ".join(text.split()))
@@ -1436,6 +1540,31 @@ def _store(setting: Any, root: Path, data: Path, *, in_memory: bool, data_dir_gi
 def _recast(fact: Fact, klass: type[Fact]) -> Fact:
     fact.__class__ = klass
     return fact
+
+
+def _windows(facts: list[Fact]) -> list[list[int]]:
+    """The facts, by index and in order, cut into runs whose passages start within their document's
+    `evidence_context` of each other, so one repair call can show the text before all of them (issue #38). A fact
+    with no position in its document is a run of its own."""
+    windows: list[list[int]] = []
+    lo = hi = None
+    for n, fact in enumerate(facts):
+        start = _start(fact)
+        reach = type(fact.document).evidence_context if fact.document is not None else 0
+        if start is None or lo is None or hi is None or not windows or \
+                facts[windows[-1][0]].document is not fact.document or max(hi, start) - min(lo, start) > reach:
+            windows.append([n])
+            lo = hi = start
+            continue
+        windows[-1].append(n)
+        lo, hi = min(lo, start), max(hi, start)
+    return windows
+
+
+def _start(fact: Fact) -> int | None:
+    """Where the fact's first cited passage starts in its own document, or None."""
+    starts = [q.start for q in fact.quotes if q.start is not None and q.document_id == fact.document_id]
+    return min(starts) if starts else None
 
 
 def _add_context(fact: Fact, context: list[Mention]) -> list[Mention]:

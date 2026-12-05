@@ -12,6 +12,10 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 - **Read a document's text at any revision.** `app.document_text(id, revision)` and `GET /documents/<id>/text` return
   the current text or an earlier version's, and a fact's JSON now says which `revision` it was read from, so an app
   can check a fact against the paragraph its quote came from.
+- **Repairs share calls.** Near misses whose passages are close together go to the repair model in one call, with the
+  text before them shown once (issue #38). On 30 NBA documents, repair calls fell from about 355 to 121 and repair model
+  time by about a third, with 1.4% fewer facts kept, from slightly fewer splits. `repair_batch` on a fact class sets the most per
+  call; 1 repairs each fact alone.
 - **A repair keeps a part with its whole.** A fact that failed the atomic check was told to split into at least two
   sentences, so "handled 80 of 118 requests" became "handled 80 requests" and a second sentence, and a third of the
   time the part lost its whole. Now a part of a whole, a ratio, or a change from one value to another is one claim and

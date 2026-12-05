@@ -1,0 +1,57 @@
+Each candidate fact below failed some checks. Repair each one on its own, with the same care as if it were the only
+one: every sentence you write is checked alone, so each must name who and what it is about.
+{% if document %}
+
+The facts come from this {{ document.type }}{% if document.title %}: {{ document.title }}{% endif %}.
+{% for key, value in document.context.items() %}
+- {{ key }}: {{ value }}
+{% endfor %}
+{% if document.text_before %}
+
+Text just before the cited passages, for resolving names and references:
+{{ document.text_before }}
+{% endif %}
+{% endif %}
+
+{% block guidance %}{% if guidance %}{{ guidance }}
+
+{% endif %}{% endblock %}
+{% for item in items %}
+## {{ item.key }}
+This candidate fact failed these checks: {{ item.failed | join(", ") }}.
+
+Fact: {{ item.fact.text }}
+
+Cited passages:
+{% for passage in item.passages %}
+- {{ passage }}
+{% endfor %}
+
+{% if item.trim %}
+The fact says more than the cited passages support. Keep only what they state: drop any date, cause, consequence,
+or detail they do not give, and do not add new ones.
+
+{% endif %}
+{% if item.split %}
+The fact states several claims. Split it into one sentence per claim, each supported by the passages.
+A part of a whole ("7 of 30 orders"), a ratio, or a change from one value to another ("rose from 2% to 3%") is one
+claim, not two: keep both values in its sentence. Anything else the fact says about it is a claim of its own. A fact
+that states one claim stays one sentence.
+{% else %}
+Rewrite the fact as one self-contained sentence that states one claim, supported by the passages. If it states
+several claims, split it into one sentence per claim.
+{% endif %}
+
+{% endfor %}
+{% block references %}
+For each fact, first list every reference in it a reader could not resolve alone: a pronoun, a description that stands
+for something named elsewhere ("the money", "the matter", "this aircraft", "the president"), a person named by surname
+or title only, or a time relative to the document ("yesterday", "this week"). For each, write what it refers to, from
+the text before the passages, the passages, or the document's details, or null if the text does not say. Then write
+the facts with each reference replaced by what it refers to, and relative times as dates in words. Each fact already
+records when and where the document was written or said, so do not add that otherwise. Keep who said it, and keep
+conditions, hedges, and negations, in the sentence they limit. Keep redaction markers such as [*] as they appear.
+Repair each fact from its own passages only.
+{% endblock %}
+Answer with JSON only, one entry per fact, by its key:
+{ {%- for item in items %}"{{ item.key }}": {"references": [{"words": "...", "means": "..."}], "facts": ["..."]}{{ ", " if not loop.last }}{% endfor -%} }
