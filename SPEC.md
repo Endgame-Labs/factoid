@@ -693,8 +693,8 @@ what it uses, a decision (System One) model, and not for one vendor's model. It 
   self-contained 0.05 (target 0.95), atomic 0.08, useful 0.25, and distinct 0.05. On that run Rune answers 0.915,
   0.955, and 0.955 of the QA questions from facts at 512, 2,048, and 8,192 tokens, against Jev's 0.925, 0.965, and
   0.955.
-- **Proposed** (Dustin Larimer, 2026-12-05; decision 156): Rune's attribution floor is 0.1 and its atomic floor 0.03,
-  where its decisions agree best with Jev's on the same requests. Its other floors and its target stay as they were.
+- **Proposed** (Dustin Larimer, 2026-12-05; decision 156): Rune's atomic floor is 0.03, where its decisions agree best
+  with Jev's on the same requests. Its other floors and its target stay as they were.
 - **The attribution question was reworded.** It asks whether the fact keeps the passages' speaker (or lack of one),
   subject, and certainty, and says that a passage with no speaker (narration, a report, a contract clause) needs none
   in the fact. Rune read the old wording as "does the fact name who said it" and scored correct contract facts near
@@ -2173,52 +2173,45 @@ All dates are 2026-11-13 unless noted.
      not only the new facts' status, keeps an older fact current until the fact that supersedes it lands, instead of
      leaving neither. Rolled back by replacing, not deleting, so the event log keeps what happened. No new column or
      event type, and no model calls.
-156. Proposed (Dustin Larimer, 2026-12-05): Rune's attribution floor moves from 0.3 (Jev's) to 0.1, and its atomic
-     floor from 0.08 to 0.03. Rune was compared with Jev 1.13, which the 0.1.36 measurement and Rune's earlier bars
-     (decision 140) used, so the requests and call caches line up. Jev 1.14 is the default (decision 139). Jev's own
-     decision requests were sent unchanged to Rune, and a bar was chosen where Rune's decision agrees best with Jev's.
-     The halves are documents: a long made-up call transcript, not in this repository, was cut into two documents of
-     about 560 lines, and each ran as its own project three times with the same models and date. The first half chose
-     every value. The second half, and the demo and legal documents, were read only to check it. Both halves come
-     from one generator, so they share fact templates. Each test below is an exact McNemar test on the questions
-     whose agreement with Jev changes.
-     - **Attribution.** Rune scores 0.11 to 0.29 on facts that leave out who said them, such as "Mei Tanaka owns the
-       billing workstream now", which the question allows and Jev passes. At 0.1, disagreements fall from 42 to 29 of
-       923 on the tuning half (15 fixed, 2 broken, p 0.002) and from 23 to 8 of 806 held out (17 fixed, 2 broken, p
-       0.0007). The demo and legal documents do not change. Rejections for attribution in three tries fall from 27 to
-       16 (Jev 16), and from 15 to 9 on the held-out half (Jev 3).
-     - **Atomic.** On the tuning half, every floor from 0.005 to 0.03 ties, and 0.03 is the nearest to the old value:
-       disagreements fall from 10 to 1 of 923 (p 0.004). Held out, 5 to 2 of 806 (5 fixed, 2 broken, p 0.45), and 8 to
-       3 of 65 on the demo and legal documents (p 0.06): together 10 fixed and 2 broken, p 0.04. No suite score moves
-       beyond its spread across three tries.
-     - **Self-contained stays at 0.05, and its question has a gap.** A floor of 0.005 agrees better with Jev (69 to 21
-       disagreements on the tuning half), but nearly every fact it would keep says "the company", "we", or "the
-       organization" in a transcript that never names its organization, and the question names "the company" as a
-       failure. Jev scores most of them 0.08 to 0.11, at its own 0.1 floor, so it keeps them more or less at random,
-       and no Rune floor separates them. The question does not say what to do when the source itself never names the
-       organization, so a repair has no name to add. That is for Kyle to decide, and the question is unchanged.
-     - **Grounded stays at 0.25.** The tuning half picks 0.15 (23 to 20 disagreements), which does worse held out (9 to
-       14).
-     - **Not changed:** the link bar (0.975), since the tuning half's pick (0.9) does worse held out (3 to 10). The
-       transcript asks no trait questions, so the trait bar has no new data. The verify bar was set on the amendment
-       chains (decision 94), which were not rerun.
-     - **Contradiction: Rune's bar moves from 0.95 to 0.85.** At 0.95 Rune flagged almost no contradictions on the
-       transcript (0.7 facts against Jev's 42), and Rune's contradictions were scored as recall and precision, since
-       over 95% of resolve pairs are no conflict and flagging nothing agrees best overall. Recall on Jev's own
-       contradictions is low at every bar: Rune's top answer is "contradicts" on 6 of Jev's 21 tuning pairs and 9 of
-       its 18 held out, and "supersedes", "corrects", or "unrelated" on the rest, so a bar from 0.5 to 0.9 finds at
-       most 4 of the 21 and 5 of the 18. Taking "contradicts" whenever it is Rune's top answer, at 0.5 or more, finds
-       4 of 21 and adds 122 other flags. What a lower bar adds instead are other conflicts. The bar was set where Rune
-       flags as many tuning pairs as Jev (18 at 0.85, Jev 21), and its extra flags were read: 16 of 18 state two values
-       for one thing, and the 2 that do not chain two reporting lines. Held out, Rune flags 22 pairs (Jev 18), and all
-       19 extra flags are real conflicts. With real models, three tries on each half with the same extraction and
-       Rune's earlier answers replayed, contradicted facts went from 0 to 11.7 on the tuning half and 7.3 held out
-       (Jev 8.7 and 11.7). Read one by one, 27 of the 34 pairs Rune marked state two values for one thing (Jev 33 of
-       33), and none is a pair Jev marked: the 7 misses pair a plan's deadline with a leave, a rollout date with an
-       owner, or latencies of two systems. Decision 140 raised the bar because Rune flagged many false contradictions on
-       MediaSum and NBA, which were not rerun, so this bar may flag more there.
+156. Proposed (Dustin Larimer, 2026-12-05): Rune's contradiction bar moves from 0.95 to 0.85, and its atomic floor
+     from 0.08 to 0.03. At 0.95 Rune flagged almost no contradictions on a long made-up call transcript (0.7 facts in
+     three tries, against Jev's 42). Rune was compared with Jev 1.13, which the 0.1.36 measurement and Rune's earlier
+     bars (decision 140) used, so the requests and call caches line up. Jev 1.14 is the default (decision 139). Jev's
+     own decision requests were sent unchanged to Rune. The transcript, which is not in this repository, was cut into
+     two documents of about 560 lines, and each ran as its own project three times with the same models and date. The
+     first half chose every value, and the second half and the demo and legal documents were read only to check it.
+     The halves are not independent: 16 of the second half's 240 distinct statements appear word for word in the
+     first, and 54 of its 99 three-word sentence openings do. Each question below counts once, with its scores
+     averaged over the tries that asked it, and each test is an exact McNemar test on the facts whose agreement with
+     Jev changes.
+     - **Contradiction.** Jev answers "unrelated" for 98% of the distinct pairs, so overall agreement favors flagging
+       nothing, and the bar was scored on conflicts instead. No bar recovers Jev's own contradictions: Rune's top
+       answer is "contradicts" on 1 of Jev's 6 on the tuning half and 3 of 7 held out, and a bar from 0.5 to 0.9 finds
+       none of the 6 and at most 1 of the 7. Taking "contradicts" whenever it is Rune's top answer, at 0.5 or more,
+       finds the same and adds 50 and 46 other flags. A lower bar flags other conflicts. At 0.85 Rune flags 5 tuning
+       pairs (Jev 6), the nearest count, and 7 held out (Jev 7). Read one by one, all 11 extra flags give two values for
+       one thing, and on 10 of them Jev's own top answer is "contradicts", below its 0.75 bar. With real models, three
+       tries on each half with the same extraction and Rune's earlier answers replayed, contradicted facts went from 0
+       to 11.7 on the tuning half and 7 held out (Jev 8.7 and 11.7). Of the 27 distinct pairs Rune marked, 20 give two
+       values for one thing (Jev 21 of 21). The other 7 pair a plan's deadline or a workstream owner with a leave, a
+       rollout date with an owner, or latencies of two systems. MediaSum and NBA, where decision 140 set 0.95, were not
+       rerun: their data is not in this repository, and this session could not fetch it.
+     - **Atomic.** On the tuning half every floor from 0.005 to 0.03 ties, and 0.03 is nearest the old value: 4 facts
+       fixed and none broken (p 0.13). Held out, 5 fixed and 1 broken (p 0.22) on the second half, and 5 fixed and none
+       broken (p 0.06) on the demo and legal documents: together 10 and 1, p 0.01. No suite score moves beyond its
+       spread across three tries.
+     - **Not changed.** The attribution floor stays at 0.3: a floor of 0.1 agreed better with Jev, but it kept no more
+       facts, and 3 of the 17 facts it let through add something their passage does not say. The self-contained floor
+       stays at 0.05, and its question has a gap. A lower floor agreed better with Jev, but nearly every fact it would
+       keep says "the company", "we", or "the organization" in a transcript that never names its organization, and the
+       question names "the company" as a failure. Jev scores most of them 0.08 to 0.11, at its own 0.1 floor, so it
+       keeps them more or less at random. The question does not say what to do when the source never names the
+       organization, so a repair has no name to add. That is for Kyle to decide, and the question is unchanged. The
+       grounded floor stays at 0.25, since the tuning half's pick (0.15) did worse held out. The link bar stays at
+       0.975, since the tuning half's pick (0.9) did worse held out. The transcript asks no trait questions, and the
+       verify bar was set on the amendment chains (decision 94), which were not rerun.
      - **Jev is unchanged.** Only Rune's entries change, and a floor or bar is read only after the answers arrive. On
-       the same call cache, Jev's demo and legal requests all replay from the 0.1.36 runs, and on a half of the
-       transcript the old and new code make the same 1,246 requests, all replayed, and store the same facts and
-       relations.
+       this code, all 8,673 Jev decision requests in three tries of every suite replay from the call caches with no new
+       call, and on one half of the transcript the old and new code make the same 1,246 requests and store the same
+       facts and relations.
 

@@ -4,13 +4,11 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 
 ## Unreleased
 
-- **Rune keeps facts that leave out the speaker.** With `fireworks/rune` as the decision model, the attribution floor
-  is 0.1 instead of 0.3, and the atomic floor is 0.03 instead of 0.08, where Rune's decisions agree best with Jev's on
-  the same requests. On a long call transcript, Rune rejected 27 facts for attribution in three tries, and now rejects
-  16, as Jev does. Jev's floors and requests do not change.
-- **Rune flags contradictions again.** Its contradiction bar is 0.85 instead of 0.95, where it flagged almost none. On
-  a long call transcript it now marks about as many as Jev, and 27 of 34 marked pairs give two values for one thing,
-  though they are not the pairs Jev marks.
+- **Rune flags contradictions again.** With `fireworks/rune` as the decision model, the contradiction bar is 0.85
+  instead of 0.95, where Rune flagged almost none. On a long call transcript it now marks about as many as Jev, and 27
+  of the 34 pairs it marked in three tries give two values for one thing. Jev's bar does not change.
+- **Rune's atomic floor is 0.03 instead of 0.08,** where its decisions agree best with Jev's on the same requests. No
+  suite score moves.
 
 ## 0.1.36 (2026-12-03)
 
