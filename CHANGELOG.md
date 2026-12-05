@@ -11,9 +11,6 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 - **Rune flags contradictions again.** Its contradiction bar is 0.85 instead of 0.95, where it flagged almost none. On
   a long call transcript it now marks about as many as Jev, and 27 of 34 marked pairs give two values for one thing,
   though they are not the pairs Jev marks.
-- **A fact does not supersede one its document states at the same time.** A fact still pending from the same ingest
-  of its document, and not dated earlier, is never superseded. This changes Jev's results as well as Rune's, and on
-  the demo it can keep a call that moves its own date from superseding the old one (SPEC decision 157).
 
 ## 0.1.36 (2026-12-03)
 
