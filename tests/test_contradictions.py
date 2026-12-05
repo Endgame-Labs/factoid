@@ -9,6 +9,7 @@ from test_mcp import _call, _data, _session
 from test_pipeline import _answer, build
 
 from factoid import Fact
+from factoid.fact import RESOLVE_ANSWERS
 from factoid.mcp_server import Server
 from factoid.serve import make_server
 
@@ -16,9 +17,12 @@ CAP = "Vega's liability to Orion is capped at $1M under the supply agreement."
 OTHER = "Vega's liability to Orion is capped at $3M under the supply agreement."
 
 
-def _contradicting(make_app, fake):
-    """An app where a $3M cap contradicts a stored $1M cap, ingested from two documents."""
+def _contradicting(make_app, fake, setup=None):
+    """An app where a $3M cap contradicts a stored $1M cap, ingested from two documents. `setup(fake)` runs after the
+    app is built, before the documents are ingested."""
     app = build(make_app, fake)
+    if setup:
+        setup(fake)
     inner = fake.choice
 
     def choice(question, state, name):
@@ -300,3 +304,40 @@ def test_settling_over_http(make_app, fake):
         assert err.value.code == 404 and "no open contradiction" in json.load(err.value)["error"]
     finally:
         server.shutdown()
+
+
+def _rune(fake, part: float = 0.1, occasion: float = 0.9):
+    """Make Rune the decision model, with the contradiction check answering `part` and `occasion`."""
+    fake.models["choose"] = type("M", (), {"name": "fireworks/rune"})()
+    inner = fake.noul
+
+    def noul(question, state):
+        if "cover only part" in question.instructions:
+            return part
+        if "same event, occasion" in question.instructions:
+            return occasion
+        return inner(question, state)
+
+    fake.noul = noul
+
+
+def test_rune_flags_a_contradiction_its_check_confirms(make_app, fake):
+    _, one, three = _contradicting(make_app, fake, _rune)
+    assert {Fact.get(one.id).status, Fact.get(three.id).status} == {"contradicted"}
+    checked = [qs for _, qs in fake.asked if "part" in qs]
+    assert len(checked) == 1 and set(checked[0]) == {"same_occasion", "shared", "differ", "part"}
+
+
+@pytest.mark.parametrize("answers", [{"part": 0.9}, {"occasion": 0.2}])
+def test_rune_drops_a_contradiction_its_check_does_not_confirm(make_app, fake, answers):
+    app, one, three = _contradicting(make_app, fake, lambda f: _rune(f, **answers))
+    assert {Fact.get(one.id).status, Fact.get(three.id).status} == {"current"}
+    assert app.contradictions() == []
+
+
+def test_the_default_model_asks_no_contradiction_check(make_app, fake):
+    _, one, three = _contradicting(make_app, fake)
+    assert {Fact.get(one.id).status, Fact.get(three.id).status} == {"contradicted"}
+    assert not [qs for _, qs in fake.asked if "part" in qs]
+    resolve = next(q for _, qs in fake.asked for k, q in qs.items() if k.startswith("F") and hasattr(q, "options"))
+    assert dict(resolve.options) == RESOLVE_ANSWERS

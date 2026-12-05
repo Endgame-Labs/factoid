@@ -91,9 +91,11 @@ RESOLVE_ANSWERS: dict[str, str] = {
 #: Resolve settings for decision models other than the default. Rune calls many pairs a supersession that only refer
 #: to what changed, at probabilities a floor cannot separate from real ones, so each of its changes is checked with
 #: `resolve_verify_question` (SPEC decision 94). Rune is also surer of a contradiction than Jev, so it needs a higher
-#: bar to flag one (decisions 140 and 158).
+#: bar to flag one (decisions 140 and 158). Its probabilities could not tell a real contradiction from two facts about
+#: different occasions, so its bar is low and each contradiction is checked with `contradiction_check_questions`
+#: (decision 161).
 MODEL_RESOLVE: dict[str, dict[str, Any]] = {
-    "fireworks/rune": {"verify": 0.5, "contradiction": 0.85},
+    "fireworks/rune": {"verify": 0.5, "contradiction": 0.4, "contradiction_check": 0.6},
 }
 
 
@@ -176,6 +178,22 @@ class Fact(Registered, ModelCalls):
         "differently, so that what stored fact {key} says stops being true when the new fact takes effect? Answer no "
         "if stored fact {key} only refers to or depends on what changed, if it is about a different agreement or "
         "signing, or if both facts can be true at once."
+    )
+    #: When set, a contradiction is checked with `contradiction_check_questions`, asked in one request, and kept only
+    #: if the yes answers multiplied together, times the no answer to `contradiction_check_part`, reach this
+    #: probability. None here takes the decision model's value from `MODEL_RESOLVE`.
+    contradiction_check: ClassVar[float | None] = None
+    contradiction_check_questions: ClassVar[dict[str, str]] = {
+        "same_occasion": "Are the new fact and stored fact {key} about the same event, occasion, or period of time?",
+        "shared": "Does the new fact state a value for something that stored fact {key} also states a value for, such "
+                  "as the same count, score, result, date, choice, or the same person's view?",
+        "differ": "For something both facts state a value for, does the new fact give a different value than stored "
+                  "fact {key} gives?",
+    }
+    #: Asked with `contradiction_check_questions`; a yes here counts against the contradiction.
+    contradiction_check_part: ClassVar[str] = (
+        "Does one of the two facts cover only part of what the other covers, such as one quarter of a game against the "
+        "whole game, or a halftime score against a final score?"
     )
     repair_prompt: ClassVar[str | Template] = builtin("repair.md.j2")
     #: The prompt that repairs several near misses from one document in one call (issue #38).
@@ -477,6 +495,7 @@ class Fact(Registered, ModelCalls):
             return []
         klass = type(self)
         batch, verify = klass.resolve_settings(app)
+        check = klass.contradiction_check_bar(app)
 
         def shown(text: str) -> str:
             for marker in klass.redaction_markers:
@@ -500,6 +519,26 @@ class Fact(Registered, ModelCalls):
 
         answers = batched(candidates, lambda key: Choice(klass.resolve_question.format(key=key), klass.resolve_answers))
         out = self._resolve_outcomes(candidates, answers, klass.contradiction_bar(app))
+        if check is not None:
+            flagged = [o for o in out if o[0] == "contradicts"]
+            if flagged:
+                checks = klass.contradiction_check_questions
+
+                def sure(other: Fact) -> float:
+                    """Each pair is asked alone, the way the check was measured (decision 161)."""
+                    state = {"new_fact": new_fact, "stored_facts": {"F1": {
+                        "text": shown(other.text), "date": _fmt(other.valid_from or other.source_datetime),
+                        "source": app.document_title(other.document_id)}}}
+                    asked = {name: Noul(text.format(key="F1")) for name, text in checks.items()}
+                    asked["part"] = Noul(klass.contradiction_check_part.format(key="F1"))
+                    got = app.client.ask(state, asked)
+                    p = 1.0 - float(got["part"])
+                    for name in checks:
+                        p *= float(got[name])
+                    return p
+
+                dropped = {id(o[1]) for o in flagged if sure(o[1]) < check}
+                out = [o for o in out if id(o[1]) not in dropped]
         if verify is not None:
             changes = [o for o in out if o[0] in ("supersedes", "ends", "corrects")]
             if changes:
@@ -515,6 +554,14 @@ class Fact(Registered, ModelCalls):
         defaults = MODEL_RESOLVE.get(getattr(model, "name", model) or "", {})
         return (cls.resolve_batch if cls.resolve_batch is not None else defaults.get("batch"),
                 cls.resolve_verify if cls.resolve_verify is not None else defaults.get("verify"))
+
+    @classmethod
+    def contradiction_check_bar(cls, app: Any) -> float | None:
+        """`contradiction_check` for the decision model: the class's own value, else the model's."""
+        if cls.contradiction_check is not None:
+            return cls.contradiction_check
+        model = app.client.models.get("choose")
+        return MODEL_RESOLVE.get(getattr(model, "name", model) or "", {}).get("contradiction_check")
 
     @classmethod
     def contradiction_bar(cls, app: Any) -> float:

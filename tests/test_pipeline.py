@@ -714,7 +714,7 @@ def test_rune_gets_its_own_contradiction_and_link_bars(make_app, fake, monkeypat
 
     app = build(make_app, fake)
     fake.models["choose"] = type("M", (), {"name": "fireworks/rune"})()
-    assert (SourceFact.contradiction_bar(app), Entity.link_bar(app)) == (0.85, 0.975)
+    assert (SourceFact.contradiction_bar(app), Entity.link_bar(app)) == (0.4, 0.975)
     monkeypatch.setattr(SourceFact, "contradiction_threshold", 0.8)
     monkeypatch.setattr(Entity, "link_threshold", 0.7)
     assert (SourceFact.contradiction_bar(app), Entity.link_bar(app)) == (0.8, 0.7)  # a project's own value wins
