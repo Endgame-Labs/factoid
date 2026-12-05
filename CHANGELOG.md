@@ -2,7 +2,7 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
-## Unreleased
+## 0.1.37 (2026-12-05)
 
 - **Rune flags contradictions again.** With `fireworks/rune` as the decision model, the contradiction bar is 0.85
   instead of 0.95, where Rune flagged almost none. On a long call transcript it now marks about as many as Jev, and 27
