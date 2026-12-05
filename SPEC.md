@@ -1289,7 +1289,7 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
     the sample eval scores 1.0. The legal suites on Rune ran on 2026-11-18 (decision 92).
   - Resolve settings per decision model (`MODEL_RESOLVE`): `resolve_batch` (stored facts per request) and
     `resolve_verify` (a yes-or-no check on each supersession, end, or correction, which drops it below the bar). Rune
-    gets `resolve_verify = 0.5` (decision 94), and a contradiction bar of 0.95 instead of 0.75 (decision 140).
+    gets `resolve_verify = 0.5` (decision 94), and a contradiction bar of 0.85 instead of 0.75 (decisions 140 and 156).
     `--vary` reads `none` as None.
   - OpenAI generation sends `max_completion_tokens` and no `temperature`, which its reasoning models require.
   - The README marks `serve`, `mcp`, `rebuild`, and `contradictions` as planned.
@@ -2202,6 +2202,21 @@ All dates are 2026-11-13 unless noted.
      - **Not changed:** the link bar (0.975), since the tuning half's pick (0.9) does worse held out (3 to 10). The
        transcript asks no trait questions, so the trait bar has no new data. The verify bar was set on the amendment
        chains (decision 94), which were not rerun.
+     - **Contradiction: Rune's bar moves from 0.95 to 0.85.** At 0.95 Rune flagged almost no contradictions on the
+       transcript (0.7 facts against Jev's 42), and Rune's contradictions were scored as recall and precision, since
+       over 95% of resolve pairs are no conflict and flagging nothing agrees best overall. Recall on Jev's own
+       contradictions is low at every bar: Rune's top answer is "contradicts" on 6 of Jev's 21 tuning pairs and 9 of
+       its 18 held out, and "supersedes", "corrects", or "unrelated" on the rest, so a bar from 0.5 to 0.9 finds at
+       most 4 of the 21 and 5 of the 18. Taking "contradicts" whenever it is Rune's top answer, at 0.5 or more, finds
+       4 of 21 and adds 122 other flags. What a lower bar adds instead are other conflicts. The bar was set where Rune
+       flags as many tuning pairs as Jev (18 at 0.85, Jev 21), and its extra flags were read: 16 of 18 state two values
+       for one thing, and the 2 that do not chain two reporting lines. Held out, Rune flags 22 pairs (Jev 18), and all
+       19 extra flags are real conflicts. With real models, three tries on each half with the same extraction and
+       Rune's earlier answers replayed, contradicted facts went from 0 to 11.7 on the tuning half and 7.3 held out
+       (Jev 8.7 and 11.7). Read one by one, 27 of the 34 pairs Rune marked state two values for one thing (Jev 33 of
+       33), and none is a pair Jev marked: the 7 misses pair a plan's deadline with a leave, a rollout date with an
+       owner, or latencies of two systems. Decision 140 raised the bar because Rune flagged many false contradictions on
+       MediaSum and NBA, which were not rerun, so this bar may flag more there.
      - **Jev is unchanged.** Only Rune's entries change, and a floor or bar is read only after the answers arrive. On
        the same call cache, Jev's demo and legal requests all replay from the 0.1.36 runs, and on a half of the
        transcript the old and new code make the same 1,246 requests, all replayed, and store the same facts and

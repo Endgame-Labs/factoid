@@ -90,10 +90,10 @@ RESOLVE_ANSWERS: dict[str, str] = {
 
 #: Resolve settings for decision models other than the default. Rune calls many pairs a supersession that only refer
 #: to what changed, at probabilities a floor cannot separate from real ones, so each of its changes is checked with
-#: `resolve_verify_question` (SPEC decision 94). Rune is also far surer of a contradiction than Jev, so it needs a
-#: higher bar to flag one (decision 140).
+#: `resolve_verify_question` (SPEC decision 94). Rune is also surer of a contradiction than Jev, so it needs a higher
+#: bar to flag one (decisions 140 and 156).
 MODEL_RESOLVE: dict[str, dict[str, Any]] = {
-    "fireworks/rune": {"verify": 0.5, "contradiction": 0.95},
+    "fireworks/rune": {"verify": 0.5, "contradiction": 0.85},
 }
 
 
