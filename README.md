@@ -1040,6 +1040,7 @@ factoid serve --port 9000 --data-dir runs/20261118-034725/cuad/default
 | `GET /entities/<name or id>` | One entity, its current facts, and the entities it appears with most. |
 | `GET /stats` | Counts by class and status. |
 | `GET /documents/<id>` | One document's uri, title, date, metadata, and number of earlier revisions. |
+| `GET /documents/<id>/text` | The document's current text, or an earlier version's with `revision=n` (a fact's `revision`). |
 | `GET /events?after=N` | Events after sequence number `N`, oldest first, to read what changed. Also `limit`. |
 | `GET /contradictions` | Open contradictions, newest first, with both facts. Also `stale=false` and `limit`. |
 | `POST /contradictions/settle` | Settles one with `{"fact_id", "other_id", "keep", "reason", "by"}`. `keep` is one of the two IDs or `both`. |

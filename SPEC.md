@@ -2171,4 +2171,10 @@ All dates are 2026-11-13 unless noted.
      not only the new facts' status, keeps an older fact current until the fact that supersedes it lands, instead of
      leaving neither. Rolled back by replacing, not deleting, so the event log keeps what happened. No new column or
      event type, and no model calls.
-
+159. Decided (Kyle, 2026-12-05, on PR #49's question from Dustin Larimer): a document's text at a revision is a public
+     read. `Factoid.document_text(id, revision=None)` and `GET /documents/<id>/text?revision=n` return the current
+     text, or an earlier version's by number, so an app can check a fact against the passage its quote came from.
+     A fact's JSON carries `revision`, the version it was read from. An unknown document or revision is None on the app
+     and 404 on the API, instead of the store's fallback to the current text. When the store keeps no text, the current
+     version comes from the class's `fetch_text` if its hash matches, and an earlier one is None. Read only; no MCP
+     tool yet. (Numbered 159 because open pull requests hold 156 to 158.)

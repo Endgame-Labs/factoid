@@ -348,3 +348,24 @@ def test_a_failed_ingest_adds_no_quotes_to_a_fact_it_repeated(make_app, fake):
         _cap(app, "Vega's liability to Orion is capped at $1M.\n\nVega will deliver monthly to Orion.",
              "2025-06-01T00:00:00Z", "b.txt")
     assert {q["document_id"] for q in app.store.quotes(old.id)} == {old.document_id}
+
+
+def test_a_fact_reads_its_document_text_at_the_revision_it_came_from(make_app, fake):
+    app = build(make_app, fake)
+    first = _ingest(app, CAP + "\n\n" + ASSIGN)
+    old = next(f for f in first.facts if f.text == ASSIGN)
+    _ingest(app, CAP)  # the new version drops the assignment clause
+    read = api.fact(app, old.id)
+    assert read["revision"] == 0
+    then = api.document_text(app, old.document_id, read["revision"])
+    quote = read["quotes"][0]
+    assert then["text"][quote["start"]:quote["end"]] == quote["text"] and then["current"] is False
+    assert app.document_text(old.document_id, 0) == then["text"]
+    now = api.document_text(app, old.document_id)
+    assert now["revision"] == 1 and now["current"] is True and ASSIGN not in now["text"]
+    assert api.document_text(app, old.document_id, 1) == now
+    assert app.document_text(old.document_id, 2) is None and app.document_text("nope") is None
+    with pytest.raises(api.NotFound):
+        api.document_text(app, old.document_id, 2)
+    with pytest.raises(api.NotFound):
+        api.document_text(app, "nope")

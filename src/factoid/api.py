@@ -145,6 +145,19 @@ def document(app: Any, document_id: str) -> dict[str, Any]:
     return found
 
 
+def document_text(app: Any, document_id: str, revision: int | None = None) -> dict[str, Any]:
+    """A document's text: the current version, or an earlier revision by number (a fact's `revision`). Text is None
+    when the store keeps none and the source cannot supply it."""
+    found = app.document(document_id)
+    if found is None:
+        raise NotFound(f"no document {document_id}")
+    if revision is not None and not 0 <= revision <= found["revisions"]:
+        raise NotFound(f"document {document_id} has no revision {revision}")
+    current = found["revisions"]
+    return {"id": document_id, "revision": current if revision is None else revision,
+            "current": revision in (None, current), "text": app.document_text(document_id, revision)}
+
+
 def _fact(app: Any, f: Any) -> dict[str, Any]:
     """A fact as a dict. A quote the store keeps no text for, and `Document.fetch_text` cannot supply, has text None
     and its offsets."""
@@ -152,6 +165,7 @@ def _fact(app: Any, f: Any) -> dict[str, Any]:
     doc = app.document(f.document_id) if f.document_id else None
     return {
         "id": f.id, "class": stored_name(type(f)), "text": f.text, "status": f.status, "traits": f.trait_names,
+        "revision": app.fact_revision(f.id),
         "valid_from": _iso(f.valid_from), "valid_until": _iso(f.valid_until), "expires": f.expires,
         "still_valid": round(f.valid_at(), 4),
         "document": {"id": f.document_id, "title": app.document_title(f.document_id),
