@@ -4,6 +4,11 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 
 ## Unreleased
 
+- **Rune flags contradictions again.** With `fireworks/rune` as the decision model, the contradiction bar is 0.85
+  instead of 0.95, where Rune flagged almost none. On a long call transcript it now marks about as many as Jev, and 27
+  of the 34 pairs it marked in three tries give two values for one thing. Jev's bar does not change.
+- **Rune's atomic floor is 0.03 instead of 0.08,** where its decisions agree best with Jev's on the same requests. No
+  suite score moves.
 - **Read a document's text at any revision.** `app.document_text(id, revision)` and `GET /documents/<id>/text` return
   the current text or an earlier version's, and a fact's JSON now says which `revision` it was read from, so an app
   can check a fact against the paragraph its quote came from.
