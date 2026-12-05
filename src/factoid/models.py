@@ -421,6 +421,10 @@ def _retry_after(response: httpx.Response) -> float | None:
         return None
 
 
+#: Statuses worth another try: rate limits, server errors, "overloaded" (529), and the 520 to 524 errors a gateway in
+#: front of a provider returns when the provider drops or times out a connection.
+RETRY_STATUS = frozenset({429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529})
+
 _PRICES: dict[str, dict[str, Any]] | None = None
 
 
@@ -526,7 +530,7 @@ class ModelClient:
                     raise ModelError(f"{model.name}: {err}", model=model.name, url=url) from err
                 wait(min(60, 2 ** attempt), str(err))
                 continue
-            if response.status_code in (429, 500, 502, 503, 504, 529) and attempt < attempts - 1:
+            if response.status_code in RETRY_STATUS and attempt < attempts - 1:
                 wait(_retry_after(response) or min(60, 2 ** attempt) * (0.5 + random.random()),
                      f"HTTP {response.status_code}")
                 continue

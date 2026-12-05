@@ -127,6 +127,8 @@ def qa_scores(suite: Any, app: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     rows = [{"as_of": q["as_of"][:10], "query": q["query"][:80]} for q in questions]
     arms = (("facts", facts_for), ("chunks", chunks_for), ("reranked", lambda q: chunks_for(q, rerank=True)))
+    if app.client.models.get("rerank") is None:  # a model set with no reranker, such as OpenAI's alone
+        arms = arms[:2]
     for arm, sources in arms:
         retrieved = app.map(sources, questions)
         for budget in BUDGETS:
