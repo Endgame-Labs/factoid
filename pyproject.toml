@@ -23,6 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 parquet = ["pyarrow>=18"]
 postgres = ["psycopg[binary]>=3.2"]
+local = ["fastembed>=0.5"]
 
 [project.urls]
 Homepage = "https://open.endgame.io/factoid"
