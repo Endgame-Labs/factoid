@@ -1046,6 +1046,26 @@ class Factoid:
         revisions = self.store.revision_count(document_id)
         return {**dict(row), "metadata": json.loads(row["metadata"] or "{}"), "revisions": revisions}
 
+    def document_text(self, document_id: str, revision: int | None = None) -> str | None:
+        """A stored document's text: the current version, or an earlier revision by number (0 is the first, and a
+        fact's `revision` names the one it was read from). None for an unknown document or revision, or when no text
+        is kept for it. When the store keeps no current text, the document class's `fetch_text` supplies it if its
+        hash matches."""
+        if self.store.document_row(document_id) is None:
+            return None
+        count = self.store.revision_count(document_id)
+        if revision is not None and not 0 <= revision <= count:
+            return None
+        if revision is not None and revision < count:
+            return self.store.document_text(document_id, revision)
+        return self.store.document_text(document_id) or self._fetched_text(document_id)
+
+    def fact_revision(self, fact_id: str) -> int | None:
+        """The revision of its document a fact was read from, for `document_text`. None for facts stored before
+        revisions were kept."""
+        row = self.store.one("select revision from facts where id = ?", (fact_id,))
+        return row["revision"] if row is not None else None
+
     def events(self, after: int = 0, limit: int = 100) -> list[dict[str, Any]]:
         """Events after sequence number `after`, oldest first: pass the last `seq` back to read on."""
         rows = self.store.events_after(int(after), limit=max(1, min(int(limit), 1000)))
