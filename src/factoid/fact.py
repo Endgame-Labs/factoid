@@ -509,7 +509,12 @@ class Fact(Registered, ModelCalls):
                     and mine is not None and theirs is not None and mine > theirs):
                 out.append((top, other, change))
                 continue
+            # A pending fact is from this ingest of this document. Unless it is dated earlier, it was stated at the same
+            # time, so the new fact does not replace it.
+            same_time = other.status == "pending" and not (mine is not None and theirs is not None and mine > theirs)
             for choice in sorted(answer, key=answer.get, reverse=True):
+                if choice == "supersedes" and same_time:
+                    continue
                 if answer[choice] >= bars.get(choice, klass.resolve_threshold):
                     if choice != "unrelated":
                         out.append((choice, other, answer[choice]))

@@ -1061,6 +1061,14 @@ def test_an_undo_passes_through_a_fact_no_document_states(make_app, fake):
     assert [Fact.get(f.id).status for f in (old, two, three)] == ["current", "replaced", "retracted"]
 
 
+def test_a_fact_does_not_supersede_one_its_document_states_at_the_same_time(make_app, fake):
+    app = build(make_app, fake)
+    _answer(fake, "supersedes", "$2M", "$1M")
+    result = app.ingest_text("Vega's liability is capped at $1M.\n\nVega's liability is capped at $2M.",
+                             document_type=Contract, metadata={"signed_at": "2025-03-01T00:00:00Z"}, uri="a.txt")
+    assert len(result.facts) == 2 and all(Fact.get(f.id).status == "current" for f in result.facts)
+
+
 def test_a_later_restatement_does_not_supersede(make_app, fake):
     # A counsel email restating a contract clause: duplicate 0.78, just under the bar, and no weight on a change.
     app = build(make_app, fake)

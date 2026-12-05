@@ -803,6 +803,9 @@ work and needs evals before any claim about its quality.
   document with `again=True` brings them back. Chunk search about an entity counts each document with a fact about
   it, whatever the fact's status, and a document that gave the entity as `context` to a fact it confirmed.
 
+**Proposed** (Dustin Larimer, 2026-12-05; decision 157, for Kyle to decide): a fact does not supersede a fact from the
+same ingest of its own document unless that fact is dated earlier.
+
 **Proposed: freshness weighting in search.**
 
 - From a fact's validity distribution (see "Time on a fact"), Factoid computes the probability the fact is still
@@ -2221,4 +2224,18 @@ All dates are 2026-11-13 unless noted.
        the same call cache, Jev's demo and legal requests all replay from the 0.1.36 runs, and on a half of the
        transcript the old and new code make the same 1,246 requests, all replayed, and store the same facts and
        relations.
+157. Proposed (Dustin Larimer, 2026-12-05), for Kyle to decide, and not what the data recommends: a fact does not
+     supersede a fact from the same ingest of its own document unless that fact is dated earlier. A plain "supersedes"
+     has no date or document check, while the duplicate and pooled answers above it need a later fact from another
+     document, and the resolve answers say nothing about two facts from one source at one time. On the call
+     transcript, most of Rune's supersessions are two values for one thing from the same call at the same time (35 on
+     the tuning half against Jev's 11). The same check as the other answers, a later fact from another document, breaks
+     a table's later row superseding an earlier one and a document's new version superseding its old fact (three
+     tests), so the rule reads "same ingest" from the stored fact's `pending` status and lets a later date through.
+     Measured with the decision models' earlier answers replayed, three tries on each half: Rune's supersessions fall
+     from 35 to 2 and from 30.7 to 2.7, and Jev's from 11 to 0 and from 3.7 to 0, so it changes Jev's results too. None
+     of them become contradictions: the next answer seldom clears its bar, so they become unrelated. Diligence,
+     `slip_notes`, and Jev's demo do not change. Rune's demo fails `december_1_superseded` in two of three tries, since
+     the call itself moves its cutover date ("let's move our target cutover date to January 18"), a real change within
+     one source at one time. So the rule removes Rune's excess and real changes with it.
 
