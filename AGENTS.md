@@ -88,3 +88,14 @@ models and cost money; run them only when asked.
 
 - Commit as the human developer. Do not add AI attribution to commits, pull requests, or issues.
 - Small doc changes go straight to `main`. Open a pull request for larger ones when the developer asks.
+
+## Merging pull requests
+
+Kyle Wild (`dorkitude`) owns Factoid and decides what merges.
+
+- **From the Endgame Labs team:** a pull request, draft or not, can be marked ready and merged once it passes review,
+  as long as it changes no public interface, API, or design concept (see below). The author stays the author.
+- **Kyle decides:** review these and leave the review on the pull request, then wait for Kyle before merging:
+  - community pull requests;
+  - any pull request, the team's included, that changes a public interface (classes, methods, settings, or CLI), the
+    HTTP or MCP API, or a design concept in `SPEC.md`.
