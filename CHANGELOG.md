@@ -2,6 +2,13 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
+## Unreleased
+
+- **Rune keeps facts that leave out the speaker.** With `fireworks/rune` as the decision model, the attribution floor
+  is 0.1 instead of 0.3, and the atomic floor is 0.03 instead of 0.08, where Rune's decisions agree best with Jev's on
+  the same requests. On a long call transcript, Rune rejected 27 facts for attribution in three tries, and now rejects
+  16, as Jev does. Jev's floors and requests do not change.
+
 ## 0.1.36 (2026-12-03)
 
 - **An ingest lands whole.** A document whose ingest failed part-way left the facts saved so far current, so readers
