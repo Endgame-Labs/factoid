@@ -1193,6 +1193,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
 - **Saved as checked** (decision 149): inside one document, facts are checked (evaluate, repair, and assess) in
   parallel, and each is linked, resolved, and saved in document order as soon as it and every fact before it is
   checked. A document being revised checks every fact first, because reusing old ids compares them all at once.
+  Near misses whose passages start within `evidence_context` of each other share one repair call, up to
+  `repair_batch` (8), so a fact that needs a repair waits only for the facts near it to be checked (decision 160).
 - **Search backend:** with no `search` setting, a project uses `LocalIndex`, a SQLite file with FTS5 for BM25 and
   exact vector search. `Turbopuffer` is built and used when set, and is optional. Decision 23 said a project needs
   turbopuffer; the local index replaced that, so tests and small projects work without it. It keeps each namespace's
@@ -2254,3 +2256,26 @@ All dates are 2026-11-13 unless noted.
      and 404 on the API, instead of the store's fallback to the current text. When the store keeps no text, the current
      version comes from the class's `fetch_text` if its hash matches, and an earlier one is None. Read only; no MCP
      tool yet.
+160. Decided (Kyle, 2026-12-05, on issue #38): near misses close together share one repair call. Repair made one call
+     per fact, each carrying the document's details and up to `evidence_context` of text before the fact's passage, so
+     facts from one passage paid for that text again and again; issue #38 measured repair at 62% of model time. Now each
+     document's facts are cut, in order, into windows whose passages start within `evidence_context` of each other, and
+     the near misses of one fact class in a window share one call (`repair_batch.md.j2`, up to `repair_batch`, 8), which
+     shows the text before all of them once. Each fact keeps its own failed checks, its own split, rewrite, or trim
+     instruction in full, and its own passages, and each sentence is checked again alone. A fact the answer leaves out
+     is repaired alone, and so is every fact of a class that overrides `repair`, `repair_prompt`, or a repair hook, or
+     from a document class with its own repair prompt. A fact's repair waits only for its window to be checked, so
+     decision 149's saving while checking holds.
+     - **Measured** on the NBA example's first 30 prose documents with its models (glm-5p3-flash for repair, Jev 1.14
+       for checks), extraction replayed from one seed run so both sides read the same candidates, two runs each:
+       repair calls 351 and 359 before, 121 and 121 after; repair input tokens 260k and 265k, against 168k and 167k;
+       repair model seconds 614 and 544, against 367 and 362; all model seconds 885 and 824, against 661 and 649.
+       Wall clock was 273 s and 201 s before, 262 s and 252 s after: within the noise of provider latency, since
+       repairs already ran 12 at a time and the run's tail is resolve, which goes in order.
+     - **Kept facts** 1,245 and 1,259 before, 1,239 and 1,232 after; a repaired fact gave 2.42 sentences on average
+       before and 2.38 after, and as few repaired sentences opened with a pronoun (0.1 to 0.3% against 0.5 to 0.6%).
+     - **Tried and dropped.** A shorter prompt that listed the split, rewrite, and trim rules once and gave each fact a
+       one-word label split less (2.24 sentences per repaired fact), left pronouns in, and kept 54 fewer facts. The
+       full instruction for each fact costs about 6% more input than that, and is still a third below one call each.
+     - **Not covered.** One corpus and one repair model, at 30 documents. The issue's transcripts and `gpt-6-luna`
+       were not rerun.

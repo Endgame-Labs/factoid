@@ -178,6 +178,11 @@ class Fact(Registered, ModelCalls):
         "signing, or if both facts can be true at once."
     )
     repair_prompt: ClassVar[str | Template] = builtin("repair.md.j2")
+    #: The prompt that repairs several near misses from one document in one call (issue #38).
+    repair_batch_prompt: ClassVar[str | Template] = builtin("repair_batch.md.j2")
+    #: At most this many near misses share one repair call, when their passages are close in the document. 1 repairs
+    #: each alone. A class that overrides `repair`, `repair_prompt`, or a repair hook repairs each alone.
+    repair_batch: ClassVar[int] = 8
     #: Guidance shown to the repair, after the document class's `repair_guidance`. The `guidance` block of
     #: `repair.md.j2` shows it.
     repair_guidance: ClassVar[str] = ""
@@ -371,6 +376,41 @@ class Fact(Registered, ModelCalls):
             return []
         texts = data.get("facts") if isinstance(data.get("facts"), list) else [data.get("text")]
         return [t for t in texts if isinstance(t, str) and t.strip()][:6]
+
+    @classmethod
+    def repair_together(cls, facts: list[Fact], results: list[EvalResult]) -> list[list[str] | None]:
+        """Repairs for several near misses from one document in one call, with the document's details and the text
+        before their passages shown once. Each fact gets the rule `repair` would give it. Returns each fact's new
+        sentences, or None for a fact the answer leaves out, which is then repaired alone."""
+        doc = facts[0].document
+        document, guidance = None, [cls.repair_guidance.strip()]
+        if doc is not None:
+            document = {"type": doc.type, "title": doc.title, "context": doc.context(),
+                        "text_before": doc.text_before_facts(facts)}
+            guidance.insert(0, str(getattr(type(doc), "repair_guidance", "")).strip())
+        items = [{"key": f"R{n}", "fact": fact, "failed": result.failed, "passages": [q.text for q in fact.quotes],
+                  "split": any(name.endswith(".atomic") for name in result.failed),
+                  "trim": any(name.endswith(".grounded") for name in result.failed)}
+                 for n, (fact, result) in enumerate(zip(facts, results), 1)]
+        prompt = render(cls.repair_batch_prompt, items=items, document=document,
+                        guidance="\n".join(g for g in guidance if g))
+        raw = facts[0].generate(prompt, json_mode=True, step="repair")
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            data = None
+        out: list[list[str] | None] = []
+        for item in items:
+            entry = data.get(item["key"]) if isinstance(data, dict) else None
+            texts = entry.get("facts") if isinstance(entry, dict) else None
+            out.append([t for t in texts if isinstance(t, str) and t.strip()][:6] if isinstance(texts, list) else None)
+        return out
+
+    @classmethod
+    def repairs_together(cls) -> bool:
+        """Whether this class's near misses can share a repair call: it keeps the built-in repair and its prompt."""
+        return cls.repair_batch > 1 and cls.repair is Fact.repair and cls.repair_prompt is Fact.repair_prompt and \
+            not any(hasattr(cls, f"{hook}_repair") for hook in ("before", "after"))
 
     def copy(self, text: str) -> Fact:
         """A new candidate with the same evidence and mentions, and a different sentence."""

@@ -201,6 +201,20 @@ class Document(Registered, ModelCalls):
             start = space + 1 if space >= 0 else start
         return self.text[start:end].strip()
 
+    def text_before_facts(self, facts: list[Fact]) -> str:
+        """The text from `evidence_context` characters before the first cited passage of any of `facts` up to the last
+        such passage: every fact's `text_before`, when their passages are that close."""
+        size = type(self).evidence_context
+        starts = [min(found) for fact in facts
+                  if (found := [q.start for q in fact.quotes if q.document_id == self.id and q.start is not None])]
+        if size <= 0 or not starts:
+            return ""
+        start, end = max(0, min(starts) - size), max(starts)
+        if start > 0:
+            space = self.text.find(" ", start, end)
+            start = space + 1 if space >= 0 else start
+        return self.text[start:end].strip()
+
     # -- classification -------------------------------------------------------------------------------------
 
     @classmethod
