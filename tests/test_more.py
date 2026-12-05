@@ -474,6 +474,27 @@ def test_tries_and_the_deadline_bound_one_call(monkeypatch, tmp_path):
         assert len(slept) == 2
 
 
+def test_an_openai_reply_cut_by_its_output_limit_is_asked_again_with_more_room():
+    import httpx
+
+    from factoid import Model
+    from factoid.models import CallLog, ModelClient
+
+    sent = []
+
+    def reply(request):
+        body = json.loads(request.content)
+        sent.append(body["max_completion_tokens"])
+        if body["max_completion_tokens"] < 16000:
+            return httpx.Response(400, json={"error": {"message": "Could not finish the message because max_tokens "
+                                                                  "or model output limit was reached."}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "done"}}]})
+
+    client = ModelClient({"generate": Model("openai/gpt-6-luna", api_key="k")}, CallLog(None), replay=False)
+    client._http = httpx.Client(transport=httpx.MockTransport(reply))
+    assert client.generate("hi") == "done" and sent == [4000, 16000]
+
+
 def test_model_calls_are_labelled_by_step(monkeypatch, tmp_path):
     import httpx
 
