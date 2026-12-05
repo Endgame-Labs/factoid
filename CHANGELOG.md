@@ -4,6 +4,8 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 
 ## Unreleased
 
+- **Gateway errors are retried.** A 520 to 524 from a gateway in front of a provider is retried like a 503, instead of
+  ending the ingest.
 - **Rune checks each contradiction.** With `fireworks/rune` as the decision model, the contradiction bar is 0.4
   instead of 0.85, and each pair it calls a contradiction is checked with four yes-or-no questions: same occasion, a
   value both facts state, a different value, and whether one covers only part of the other. On 739 labeled NBA pairs it
