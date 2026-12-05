@@ -87,9 +87,11 @@ DEFAULT_TARGETS: dict[str, float] = {"self_contained": 0.5}
 #: Floors and targets for decision models whose probabilities run on a different scale from Jev's, which the defaults
 #: were set on. Each entry replaces the defaults for that model, except where a project sets its own value. Rune's
 #: were matched to Jev's pass rates on the same 1,450 fact eval requests from the example apps (2026-11-17): Rune
-#: ranks facts much like Jev, but scores "atomic" lower and "self_contained" higher.
+#: ranks facts much like Jev, but scores "atomic" lower and "self_contained" higher. Its grounded, self_contained, and
+#: atomic floors were set again where its decisions agree best with Jev's on Jev's own requests (decision 156): Rune
+#: scores a fact it finds unclear near 0, where Jev gives about 0.1.
 MODEL_FLOORS: dict[str, dict[str, float]] = {
-    "fireworks/rune": {"grounded": 0.25, "self_contained": 0.05, "atomic": 0.08, "useful": 0.25, "distinct": 0.05},
+    "fireworks/rune": {"grounded": 0.4, "self_contained": 0.005, "atomic": 0.03, "useful": 0.25, "distinct": 0.05},
 }
 MODEL_TARGETS: dict[str, dict[str, float]] = {
     "fireworks/rune": {"self_contained": 0.95},

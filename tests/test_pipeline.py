@@ -589,6 +589,13 @@ def test_decision_floors_use_a_decision_models_own_floors_unless_the_project_set
 
     floors, targets = DecisionFloors().floors_for("typesafe/jev-1.13.0")
     assert floors == DEFAULT_FLOORS and targets == DEFAULT_TARGETS
+    # Jev's floors, and Rune's where its decisions agree best with Jev's on the same requests (decision 156).
+    assert DecisionFloors().floors_for("typesafe/jev-1.14.0") == (
+        {"grounded": 0.45, "attribution": 0.3, "self_contained": 0.1, "atomic": 0.25, "useful": 0.45, "distinct": 0.2},
+        {"self_contained": 0.5})
+    assert DecisionFloors().floors_for("fireworks/rune") == (
+        {"grounded": 0.4, "attribution": 0.3, "self_contained": 0.005, "atomic": 0.03, "useful": 0.25,
+         "distinct": 0.05}, {"self_contained": 0.95})
     floors, targets = DecisionFloors().floors_for("fireworks/rune")
     assert floors["atomic"] == MODEL_FLOORS["fireworks/rune"]["atomic"]
     assert targets["self_contained"] == MODEL_TARGETS["fireworks/rune"]["self_contained"]

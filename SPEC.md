@@ -693,6 +693,9 @@ what it uses, a decision (System One) model, and not for one vendor's model. It 
   self-contained 0.05 (target 0.95), atomic 0.08, useful 0.25, and distinct 0.05. On that run Rune answers 0.915,
   0.955, and 0.955 of the QA questions from facts at 512, 2,048, and 8,192 tokens, against Jev's 0.925, 0.965, and
   0.955.
+- **Proposed** (Dustin Larimer, 2026-12-05; decision 156): Rune's grounded floor is 0.4, its self-contained floor
+  0.005, and its atomic floor 0.03, where its decisions agree best with Jev's on the same requests. Its other floors,
+  its targets, and every Rune bar for linking, traits, and resolve stay as they were.
 - **The attribution question was reworded.** It asks whether the fact keeps the passages' speaker (or lack of one),
   subject, and certainty, and says that a passage with no speaker (narration, a report, a contract clause) needs none
   in the fact. Rune read the old wording as "does the fact name who said it" and scored correct contract facts near
@@ -2171,4 +2174,37 @@ All dates are 2026-11-13 unless noted.
      not only the new facts' status, keeps an older fact current until the fact that supersedes it lands, instead of
      leaving neither. Rolled back by replacing, not deleting, so the event log keeps what happened. No new column or
      event type, and no model calls.
+156. Proposed (Dustin Larimer, 2026-12-05): Rune's grounded, self-contained, and atomic floors move to 0.4, 0.005, and
+     0.03 (from 0.25, 0.05, and 0.08). On 0.1.36, with extraction replayed so only the decision model changed, Rune
+     rejected nearly four times as many facts as Jev 1.13 for "self_contained" on a long made-up call transcript (116
+     against 31 in three tries), passed an unsupported `grounded_cases` fact in two of three tries, and kept the slip
+     in 10 of 15 `slip_notes` (Jev 15). Each bar was set from one try's Jev requests sent unchanged to Rune (2,240
+     requests from the demo, legal, and long-call suites), split by a hash of the text judged into a tuning half and a
+     held-out half before any score was read. A bar moved only where it cut disagreements with Jev's decisions on the
+     tuning half and did not add them on the held-out half. Self-contained: Rune scores a fact it finds unclear near
+     0, where Jev gives about 0.1, so at 0.005 disagreements fall from 21 to 11 of 315 on tuning and from 17 to 12 of
+     321 held out. They are nearly all facts that name no company ("The company runs 242 vans in Bilbao today"), which
+     Jev scores 0.08 to 0.11, on both sides of its floor. Atomic: 4 to 0 and 6 to 3. Grounded: 0.15 to 0.4 tie on the
+     tuning requests (4 of 324), and the tuning `grounded_cases` pick 0.4: Rune scores their unsupported facts at 0.33
+     at most and their supported ones at 0.71 or more. Held out, 4 to 5 of 328 requests, and every held-out case
+     right. The self-contained target stays 0.95, where Rune's repairs agree best with Jev's on both halves.
+     The contradiction bar (0.95), the duplicate bar, and the resolve threshold do not change, because no value does
+     better. Both models see the same conflicts: where Jev's top answer is a change or a contradiction, Rune's is
+     "unrelated" on 4% to 5% of pairs. They split them differently between "supersedes" and "contradicts" when two
+     values for one thing share a document and a date. At every contradiction bar from 0.5 to 0.9, most of the facts
+     Rune flags are ones Jev does not, and none agrees with Jev on more facts than 0.95 does, but for one fact on the
+     tuning half. Taking "contradicts" whenever it is Rune's top answer, at 0.5 or more, finds 13 of Jev's 20
+     contradictions on tuning pairs, with 64 others. Rune's extra supersessions score 0.62 to 0.98, as Jev's own do
+     (0.36 to 0.99). A verify bar of 0.9 would drop 17 and 12 of them (of 133 and 172) on the two halves and none of
+     Jev's, but the bar was set on the amendment chains (decision 94), which were not rerun, so it stays 0.5. The link
+     bar stays 0.975 (0.7 disagrees with Jev on 10 more of 203 tuning requests), the trait bar 0.85, and the
+     attribution floor 0.3, which did better only on the tuning half. Three tries of every suite on the change, with
+     the same extraction and Rune's earlier answers replayed where a request is the same, against Jev 1.13 (before in
+     brackets): long call kept 471 (440, Jev 467), rejected 24.7 (57.7, Jev 26), self-contained rejections 14 in all
+     (116, Jev 31), `slip_notes` 15 of 15 (10), and `grounded_cases` 1.0 (0.92). Linking, diligence, and the demo do
+     not move (P 0.94 and R 0.83, 1.0, and 0.73; Jev 1.0, 0.83, 1.0, and 0.8). On the held-out half alone: long call
+     rejected 11 (26.7, Jev 12.7), self-contained 2.3 (18.7, Jev 6.3), `grounded_cases` 1.0 (0.90), and `slip_notes`
+     9 of 9 (8). The long call's supersessions (108, Jev 25) and contradictions (0.7, Jev 42) do not move. Jev's
+     floors and requests are unchanged: on one try's call cache every Jev request of every suite replays, and the long
+     call's store and scorecard match the old code's. Not rerun: MediaSum, NBA, CUAD, and the amendment chains.
 
