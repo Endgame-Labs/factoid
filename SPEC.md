@@ -1291,7 +1291,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
     the sample eval scores 1.0. The legal suites on Rune ran on 2026-11-18 (decision 92).
   - Resolve settings per decision model (`MODEL_RESOLVE`): `resolve_batch` (stored facts per request) and
     `resolve_verify` (a yes-or-no check on each supersession, end, or correction, which drops it below the bar). Rune
-    gets `resolve_verify = 0.5` (decision 94), and a contradiction bar of 0.85 instead of 0.75 (decisions 140 and 158).
+    gets `resolve_verify = 0.5` (decision 94), and a contradiction bar of 0.4 instead of 0.75, with each contradiction
+    checked by `contradiction_check_questions` (decisions 140, 158, and 161).
     `--vary` reads `none` as None.
   - OpenAI generation sends `max_completion_tokens` and no `temperature`, which its reasoning models require.
   - The README marks `serve`, `mcp`, `rebuild`, and `contradictions` as planned.
@@ -2279,3 +2280,37 @@ All dates are 2026-11-13 unless noted.
        full instruction for each fact costs about 6% more input than that, and is still a third below one call each.
      - **Not covered.** One corpus and one repair model, at 30 documents. The issue's transcripts and `gpt-6-luna`
        were not rerun.
+161. Proposed (2026-12-05): Rune checks each contradiction before flagging it. Its contradiction bar is 0.4, and a pair
+     it calls "contradicts" is asked four yes-or-no questions in one request: same occasion, a value both facts state, a
+     different value, and whether one covers only part of the other. The pair is flagged only if the three yes answers
+     times the "part" no answer reach 0.6 (`contradiction_check`); otherwise it is dropped. Jev asks none of this. At
+     0.85 (decision 158) Rune flagged pairs about different games, a schedule against a result, and facts that agree,
+     and no bar on its "contradicts" probability separated those from real conflicts.
+     - **The labeled pairs.** 739 pairs from the NBA example's resolve calls on Rune and Jev 1.14: every pair Rune gave
+       "contradicts" 0.3 or more, or where Jev's top answer was "contradicts". Three Claude agents labeled them from the
+       two sentences alone (42 contradictions, 578 not, 119 unsure), and the 42 were read by hand. Pairs were split by
+       the new fact's document: a dev half chose every value, and the other half was held out. Each pair was asked
+       alone.
+     - **Scores on the 42** (precision, recall, F1): Jev 1.14 at its bar 0.43, 0.31, 0.36. Rune at 0.95 0.33, 0.02,
+       0.04. Rune at 0.85 0.37, 0.24, 0.29. Rune at 0.4 with the check 0.35, 0.36, 0.35, which was the best setting on
+       the dev half (F1 0.35) and scored 0.36 held out, against 0.21 for 0.85.
+     - **Tried and dropped.** One broad check question, and an atomic set with a "same measure" question that Rune
+       answered "no" for nearly every pair. Averaging the resolve question over two option orders did not help.
+       Rewording Rune's "contradicts" and "unrelated" answers to say that facts about different events, dates, or
+       periods are unrelated scored best on NBA (F1 0.42), but Rune then called a contract amendment's new territory
+       "unrelated" to the earlier amendment's, and the amendments suite's supersede recall fell from 1.0 to 0.5. Without
+       "dates" it lost most of the NBA gain (0.33). Rune's answers stay as they are, so supersessions do not move.
+     - **The suites, Rune.** NBA: 31 contradiction events instead of 37 at 0.85, and read one by one, 14 give two values
+       for one thing, 10 do not, and 7 cannot be told from the text (at 0.85: 12, 21, and 4). The same 9 of 11 checks
+       pass. Amendments: supersede recall 1.0 and unchanged kept 1.0, as on main, with false changes 0.0 (main 0.002).
+       Diligence: 15 of 15. Demo, five fresh tries each: main passed 14 of 25 checks and this change 17 of 25;
+       `plan_for_45_seats_retired` failed in all ten. MediaSum dev, where decision 140 set 0.95 for false
+       contradictions: answers from facts at 512, 2,048, and 8,192 tokens 0.94, 0.955, and 0.965, against main's 0.92,
+       0.96, and 0.955, and 6 contradiction events instead of none, 4 of which give two values for one thing.
+     - **Jev is unchanged.** Only Rune's entry in `MODEL_RESOLVE` turns the check on. On this code, Jev's NBA run
+       replays all 11,986 calls and stores the same 3,949 facts and 33 contradictions, and the demo on main replays all
+       97 of this code's calls.
+     - **Not covered.** The labels are one panel's reading of two sentences, not a gold set, and the held-out half has
+       14 contradictions. The pairs were scored one at a time, while resolve asks Rune about all of a fact's candidates
+       in one request, so its probabilities in a run differ somewhat. The check costs one request per flagged pair.
+       Dustin Larimer's call transcript (decision 158) was not rerun.
