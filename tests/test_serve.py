@@ -69,3 +69,16 @@ def test_a_token_guards_every_route(served):
     assert httpx.get(f"{base}/health").status_code == 401
     assert httpx.get(f"{base}/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
     assert httpx.get(f"{base}/health", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+
+
+def test_a_document_text_is_read_by_revision(served):
+    _, base = served()
+    first = httpx.post(f"{base}/ingest", json={"text": FIRST, "document_type": "Contract", "uri": "supply.txt",
+                                               "metadata": {"signed_at": "2025-03-01T00:00:00Z"}}).json()
+    doc = first["document"]["id"]
+    text = httpx.get(f"{base}/documents/{doc}/text").json()
+    assert text == {"id": doc, "revision": 0, "current": True, "text": FIRST}
+    assert httpx.get(f"{base}/documents/{doc}/text", params={"revision": 0}).json() == text
+    assert httpx.get(f"{base}/documents/{doc}/text", params={"revision": 1}).status_code == 404
+    assert httpx.get(f"{base}/documents/{doc}/text", params={"revision": "x"}).status_code == 400
+    assert httpx.get(f"{base}/documents/nope/text").status_code == 404

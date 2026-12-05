@@ -225,9 +225,11 @@ def test_an_unsure_duplicate_keeps_the_new_fact(make_app, fake):
 
 def test_a_compound_near_miss_is_split(make_app, fake):
     app = build(make_app, fake)
+    prompts = []
 
     def generator(prompt):
         if "failed these checks" in prompt:
+            prompts.append(prompt)
             return json.dumps({"facts": ["Vega's liability to Orion is capped at $1M.",
                                          "Orion may not assign the agreement without Vega's consent."]})
         return extractor(prompt)
@@ -245,6 +247,7 @@ def test_a_compound_near_miss_is_split(make_app, fake):
     assert sorted(f.text for f in result.facts) == ["Orion may not assign the agreement without Vega's consent.",
                                                     "Vega's liability to Orion is capped at $1M."]
     assert all(f.scores["repaired_from"] for f in result.facts) and all(f.quotes for f in result.facts)
+    assert "one claim stays one sentence" in prompts[0]  # a part of a whole flagged as several claims may stay whole
     # The skipped nli eval counts the 2 stored facts, not the candidate the repair replaced.
     assert dict(app.skipped_evals) == {"nli: no nli model is set; skipped": 2}
 
@@ -589,7 +592,7 @@ def test_decision_floors_use_a_decision_models_own_floors_unless_the_project_set
 
     floors, targets = DecisionFloors().floors_for("typesafe/jev-1.13.0")
     assert floors == DEFAULT_FLOORS and targets == DEFAULT_TARGETS
-    # Jev's floors, and Rune's where its decisions agree best with Jev's on the same requests (decision 156).
+    # Jev's floors, and Rune's where its decisions agree best with Jev's on the same requests (decision 158).
     assert DecisionFloors().floors_for("typesafe/jev-1.14.0") == (
         {"grounded": 0.45, "attribution": 0.3, "self_contained": 0.1, "atomic": 0.25, "useful": 0.45, "distinct": 0.2},
         {"self_contained": 0.5})

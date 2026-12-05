@@ -6,6 +6,8 @@
     GET  /facts/<id>                  one fact with its quotes, mentions, relations, and history
     GET  /entities                    entities with their fact counts (class, name, limit)
     GET  /entities/<name or id>       one entity, its current facts, and the entities it appears with
+    GET  /documents/<id>              one document: class, uri, title, date, metadata, and revision count
+    GET  /documents/<id>/text         its text, or an earlier revision's with ?revision=n (a fact's "revision")
     GET  /stats                       counts by class and status
     GET  /contradictions              open contradictions, newest first (stale, limit)
     POST /contradictions/settle       {"fact_id", "other_id", "keep": one id or "both", "reason", "by"}
@@ -104,6 +106,11 @@ def make_server(app: Any, host: str = "127.0.0.1", port: int = 8765, token: str 
                     return api.events(app, after=int(q.get("after", 0)), limit=int(q.get("limit", 100)))
                 case "GET", ["documents", document_id]:
                     return api.document(app, document_id)
+                case "GET", ["documents", document_id, "text"]:
+                    revision = q.get("revision")
+                    if revision is not None and not revision.isdigit():
+                        raise _Error(400, "revision must be a whole number")
+                    return api.document_text(app, document_id, None if revision is None else int(revision))
                 case "GET", ["contradictions"]:
                     return api.contradictions(app, include_stale=q.get("stale", "true") != "false",
                                               limit=int(q.get("limit", 50)))

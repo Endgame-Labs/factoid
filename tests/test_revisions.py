@@ -94,6 +94,24 @@ def test_the_judge_says_what_changed_and_what_is_restated(make_app, fake):
     assert app.store.events_for(old_assign.id)[-1]["type"] == "fact.restated"
 
 
+def test_a_piece_of_a_split_fact_does_not_take_its_id(make_app, fake):
+    app = build(make_app, fake)
+    share = "Vega handled 80 of 118 orders for Orion in October."
+    old = _ingest(app, share + "\n\n" + ASSIGN).facts
+    old_share = next(f for f in old if f.text == share)
+
+    def split(prompt):  # the new version reads the share as two facts, each citing its sentence
+        facts = json.loads(extractor(prompt))["facts"]
+        whole = next(f for f in facts if f["text"] == share)
+        pieces = [{**whole, "text": share.replace("80 of 118", n)} for n in ("80", "118")]
+        return json.dumps({"facts": [f for f in facts if f is not whole] + pieces})
+
+    fake.generator = split
+    new = _ingest(app, share + "\n\n" + ASSIGN + "\n\nVega will deliver monthly to Orion.", "2025-06-01T00:00:00Z")
+    assert old_share.id not in {f.id for f in new.facts if "orders" in f.text}
+    assert Fact.get(old_share.id).text == share and Fact.get(old_share.id).status == "replaced"
+
+
 class Note(Contract):
     """A note about one or more accounts, named in its metadata."""
 
@@ -348,3 +366,24 @@ def test_a_failed_ingest_adds_no_quotes_to_a_fact_it_repeated(make_app, fake):
         _cap(app, "Vega's liability to Orion is capped at $1M.\n\nVega will deliver monthly to Orion.",
              "2025-06-01T00:00:00Z", "b.txt")
     assert {q["document_id"] for q in app.store.quotes(old.id)} == {old.document_id}
+
+
+def test_a_fact_reads_its_document_text_at_the_revision_it_came_from(make_app, fake):
+    app = build(make_app, fake)
+    first = _ingest(app, CAP + "\n\n" + ASSIGN)
+    old = next(f for f in first.facts if f.text == ASSIGN)
+    _ingest(app, CAP)  # the new version drops the assignment clause
+    read = api.fact(app, old.id)
+    assert read["revision"] == 0
+    then = api.document_text(app, old.document_id, read["revision"])
+    quote = read["quotes"][0]
+    assert then["text"][quote["start"]:quote["end"]] == quote["text"] and then["current"] is False
+    assert app.document_text(old.document_id, 0) == then["text"]
+    now = api.document_text(app, old.document_id)
+    assert now["revision"] == 1 and now["current"] is True and ASSIGN not in now["text"]
+    assert api.document_text(app, old.document_id, 1) == now
+    assert app.document_text(old.document_id, 2) is None and app.document_text("nope") is None
+    with pytest.raises(api.NotFound):
+        api.document_text(app, old.document_id, 2)
+    with pytest.raises(api.NotFound):
+        api.document_text(app, "nope")
