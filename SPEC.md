@@ -1300,12 +1300,13 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   - Re-ingesting an unchanged document (same text, class, and metadata) skips it; `--again` ingests it anyway. Before,
     every fact was retracted and re-added under a new id. The document's hash is saved only when its ingest finishes,
     so a run that fails halfway (a missing key, a timeout, or Ctrl+C) is ingested again next time.
-  - Re-ingesting a changed document still retracts its facts, and a new fact that says the same thing takes the old
-    id (event `fact.restored`): the same sentence, or the same traits, a shared quote, and embeddings at least 0.85
-    alike (`Factoid.reuse_similarity`). Extraction rewords a sentence from run to run, so the same-sentence rule alone
-    kept 2 of 6 ids on the sample after an edit; with embeddings it kept all 6. This is what `docs/archive/documents.md`
-    promised. Since 0.1.8 (decision 112), resolve against the old revision is built, and old facts are `replaced`,
-    not retracted, only after the new version's facts are saved.
+  - Re-ingesting a changed document still retracts its facts, and a new fact that says the same thing takes the old id
+    (event `fact.restored`): the same sentence, or the same traits, a shared quote, embeddings at least 0.85 alike
+    (`Factoid.reuse_similarity`), and every number the old fact states (decision 157). Resolve's "duplicate" verdict can
+    also hand a new fact an old id, whatever the numbers. Extraction rewords a sentence from run to run, so the
+    same-sentence rule alone kept 2 of 6 ids on the sample after an edit; with embeddings it kept all 6. This is what
+    `docs/archive/documents.md` promised. Since 0.1.8 (decision 112), resolve against the old revision is built, and old
+    facts are `replaced`, not retracted, only after the new version's facts are saved.
   - `ingest` and `eval` say in words how many calls were replayed from `.factoid/calls.db`, and that `--fresh` calls
     the models again. `ingest` has `--fresh` too. The cache records which Factoid (version and commit) saved each
     answer, and the output says when replayed answers came from a different one.
@@ -1514,8 +1515,9 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   with a later document's version superseding at 0.7, and giving the "useful" check the fact class's guidance. It
   aimed at a restructured payment clause in the held-out NEON chain. It did not catch that clause, raised false
   supersessions (signature and date facts), and broke 4 of 12 checks on the sample deal.
-- **Repair splits on an atomic failure**: a fact that failed the atomic check states several claims, so repair must
-  split it rather than reword it.
+- **Repair splits on an atomic failure**: a fact that failed the atomic check states several claims, so repair splits
+  it rather than reword it. A part of a whole, a ratio, or a change from one value to another is one claim and keeps
+  both values in one sentence, so a fact that states only that stays one sentence (decision 156).
 - **Grounded repair** (decision 129): a fact that fails `grounded` gets one repair that trims it to what its passages
   say, on by default. `DecisionFloors(repair_grounded=False)` turns it off.
 - **List prices** (decision 135): `src/factoid/prices.json` holds dollars per million input, cached input, and output
@@ -2171,6 +2173,37 @@ All dates are 2026-11-13 unless noted.
      not only the new facts' status, keeps an older fact current until the fact that supersedes it lands, instead of
      leaving neither. Rolled back by replacing, not deleting, so the event log keeps what happened. No new column or
      event type, and no model calls.
+156. Proposed (Dustin Larimer, 2026-12-03): a repair keeps a part with its whole ("Repair splits on an atomic failure"
+     in "Implementation status"). The split repair was told to write at least two sentences, so a fact such as "the
+     clinic handled 80 of 118 requests" came back as "handled 80 requests" and "there were 118 requests", or with the
+     "of 118" dropped, and the second checks kept the pieces. The repair now treats a part of a whole, a ratio, or a
+     change from one value to another as one claim, keeps both values in its sentence, splits off anything else the fact
+     says, and leaves a fact with one claim as one sentence. Measured with every extracted candidate forced to fail
+     "atomic", on 10 made-up support notes that each state a part of a whole and 2 notes that update a count, 3 runs on
+     each of Jev 1.13.0 and 1.14.0 (30 part-of-whole candidates a model): before, the part kept its whole in 20 of 30 on
+     each model and the repair wrote one sentence for 1 and 4; after, 30 of 30 on each, with one sentence for 24 and 24.
+     No piece gave the whole to the part's subject, before or after. The two notes whose fact states two claims (a
+     change and what it was mostly made of, a count and what happens to the rest) were split in 6 of 6 on each model,
+     before and after. A first wording ("as many sentences as the fact holds claims, and one if it holds one") kept
+     wholes as well but left 2 of 6 such facts whole on Jev 1.14.0, and was dropped. Only the split repair is told this:
+     the reword and trim repairs get the same prompt as before, byte for byte. A split repair's cached calls miss once.
+157. Proposed (Dustin Larimer, 2026-12-03): a fact's id keeps its numbers ("From a first-run walkthrough" in
+     "Implementation status"). When a document is saved again, a new fact took an old fact's id on the same traits, a
+     shared quote, and embeddings at least 0.85 alike. A piece of a split fact meets all three: on a re-save where "the
+     office handled 80 of 118 requests" came back as "handled 80" and "handled 118", one piece took the old id in 9 of 9
+     runs on each of Jev 1.13.0 and 1.14.0 (3 notes, 3 runs), and on Jev 1.13.0 it was "handled 118" in 3 of 3 for one
+     note. Readers saw the fact under that id change its meaning. Now the embedding match gives a new fact an old id
+     only if it states every number the old one states, as digits, with commas ignored: 0 of 9 on Jev 1.13.0 after,
+     while the notes' other facts kept their ids. Weighed against two other rules, in a simulation that read 12 notes'
+     facts again from run to run (153 id reuses today): the same numbers on both sides drops 17, most of them a date or
+     "Q3" added or dropped in rewording; one old fact matched by several new ones keeps none of them, which drops 28,
+     among them consistent splits whose pieces embed alike, and it misses a split where only one piece clears 0.85.
+     Every number drops 9: 3 that changed meaning ("3 of the 5 sites" to "3 sites", "45 of 60" to "60 in total") and 6
+     rewordings that dropped a date or "Q3" or wrote a number as a word. A dropped id is the ordinary outcome, the old
+     fact replaced and the new one added, as for any fact below 0.85. A new fact that adds a number (a date, or a merge
+     of "80" and "118" into "80 of 118") can still take the id, and so can a fact resolve judges a "duplicate" of an old
+     one, whatever the numbers: a fact such as "capped at $1M and may not assign" that comes back as "capped at $1M" is
+     not protected. No model calls.
 159. Decided (Kyle, 2026-12-05, on PR #49's question from Dustin Larimer): a document's text at a revision is a public
      read. `Factoid.document_text(id, revision=None)` and `GET /documents/<id>/text?revision=n` return the current
      text, or an earlier version's by number, so an app can check a fact against the passage its quote came from.

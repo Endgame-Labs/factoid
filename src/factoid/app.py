@@ -11,6 +11,7 @@ import contextvars
 import copy
 import hashlib
 import json
+import re
 import sys
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable
@@ -740,8 +741,10 @@ class Factoid:
 
     def _reuse_ids(self, document: Document, facts: list[Fact]) -> None:
         """When a document is re-ingested, a fact that says what one of its old facts said takes the old id,
-        so ids saved elsewhere keep working. Same sentence, or the same traits, a shared quote, and a close embedding.
-        Extraction rewords sentences from run to run, so matching on the sentence alone keeps few ids. Quotes match
+        so ids saved elsewhere keep working. Same sentence, or the same traits, a shared quote, a close embedding, and
+        every number the old fact states. Extraction rewords sentences from run to run, so matching on the sentence
+        alone keeps few ids. A piece of a split old fact ("80" of "80 of 118") embeds close to it and shares its quote,
+        and the numbers keep this match from giving it the id; resolve's "duplicate" verdict still can. Quotes match
         by the hash of their text, which the store keeps whether or not it keeps the text."""
         previous = self._revising.get(document.id, {})
         if not previous or not facts:
@@ -765,10 +768,11 @@ class Factoid:
         pairs = []
         for fact in rest:
             mine = {text_hash(q.text) for q in fact.quotes if q.text}
+            numbers = _numbers(fact.text)
             for old_id in ids:
                 if sorted(json.loads(free[old_id]["traits"] or "[]")) != sorted(fact.trait_names):
                     continue
-                if not mine & quotes.get(old_id, set()):
+                if not mine & quotes.get(old_id, set()) or not _numbers(free[old_id]["text"]) <= numbers:
                     continue
                 score = _cosine(fact.vector, vectors[old_id])
                 if score >= self.reuse_similarity:
@@ -1469,6 +1473,11 @@ def _cosine(a: list[float], b: list[float]) -> float:
     dot = sum(x * y for x, y in zip(a, b))
     norm = (sum(x * x for x in a) ** 0.5) * (sum(y * y for y in b) ** 0.5)
     return dot / norm if norm else 0.0
+
+
+def _numbers(text: str) -> set[str]:
+    """The numbers a sentence states, as digits: "1,200" and "1200" are one number. Words such as "two" are not."""
+    return {n.replace(",", "") for n in re.findall(r"\d[\d,]*(?:\.\d+)?", text)}
 
 
 def _durable(fact: Fact) -> bool:

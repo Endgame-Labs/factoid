@@ -7,6 +7,17 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 - **Read a document's text at any revision.** `app.document_text(id, revision)` and `GET /documents/<id>/text` return
   the current text or an earlier version's, and a fact's JSON now says which `revision` it was read from, so an app
   can check a fact against the paragraph its quote came from.
+- **A repair keeps a part with its whole.** A fact that failed the atomic check was told to split into at least two
+  sentences, so "handled 80 of 118 requests" became "handled 80 requests" and a second sentence, and a third of the
+  time the part lost its whole. Now a part of a whole, a ratio, or a change from one value to another is one claim and
+  keeps both values in one sentence. With every candidate sent to the split repair, on 10 short notes, 3 runs each,
+  the part kept its whole in 30 of 30 cases on Jev 1.13.0 and 1.14.0, up from 20 of 30, and facts that state two
+  claims were still split.
+- **A fact's id keeps its numbers.** When a document was saved again, a piece of a split fact could take the old
+  fact's id, so "handled 80 of 118 requests" read as "handled 118 requests" under the same id. Now the embedding
+  match gives a new fact an old fact's id only if it states every number the old one states. A rewording that drops a
+  number, such as a date, gets a new id, and the old fact is replaced. A "duplicate" verdict from the resolve judge
+  can still hand the id over whatever the numbers.
 
 ## 0.1.36 (2026-12-03)
 
