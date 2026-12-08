@@ -4,9 +4,12 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 
 ## Unreleased
 
-- **Claude on your plan, and local embeddings (proposed).** `claude-code/<model>` runs decisions and generation through
-  Claude Code's `claude -p` on the plan it is signed in on, with no API key. Decisions ask for a stated probability per
-  option. `local/<model>` embeds on this machine with fastembed (`pip install "factoid[local]"`).
+- **Claude on your plan, and local embeddings.** `claude-code/<model>` runs decisions and generation through Claude
+  Code's `claude -p` on the plan it is signed in on, with no API key. Decisions ask for a stated probability per option.
+  Each call starts `claude -p` and takes about 4 to 5 seconds, so it is slow and meant for small ingests.
+  `local/<model>` embeds on this machine with fastembed (`pip install "factoid[local]"`).
+- **A long OpenAI reply gets more room.** A reasoning model's thinking counts against its output limit, so a long
+  extraction could run out and fail. That one request is now sent again with four times the room.
 - **Gateway errors are retried.** A 520 to 524 from a gateway in front of a provider is retried like a 503, instead of
   ending the ingest.
 - **Rune checks each contradiction.** With `fireworks/rune` as the decision model, the contradiction bar is 0.4

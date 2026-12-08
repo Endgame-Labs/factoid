@@ -2314,24 +2314,26 @@ All dates are 2026-11-13 unless noted.
        14 contradictions. The pairs were scored one at a time, while resolve asks Rune about all of a fact's candidates
        in one request, so its probabilities in a run differ somewhat. The check costs one request per flagged pair.
        Dustin Larimer's call transcript (decision 158) was not rerun.
-162. Proposed (2026-12-05, for Kyle to decide; asked by Kyle): Claude as a provider, on the person's plan, and
-     embeddings on this machine. Two providers run without a key. `claude-code/<model>` sends each `choose` and
-     `generate` call to Claude Code's `claude -p`, headless, in an empty folder with no tools, MCP servers, settings,
-     or instruction files, and an environment that keeps no API key, token, or base URL, so a call spends the plan
-     the program is signed in on; a sign-in by API key is refused (`plans`, after Cerebro 0.1.8's plan providers).
-     `local/<model>` embeds with fastembed on the CPU (`local`, the `local` extra). A provider says how it is reached
-     (`Provider.runs`: http, plan, or local), and only http takes a key or a base URL.
+162. Decided (Kyle, 2026-12-08, PR #61): Claude as a provider, on the person's plan, and embeddings on this machine.
+     Two providers run without a key. `claude-code/<model>` sends each `choose` and `generate` call to Claude Code's
+     `claude -p`, headless, in an empty folder with no tools, MCP servers, settings, or instruction files, and an
+     environment that keeps no API key, token, or base URL, so a call spends the plan the program is signed in on; a
+     sign-in by API key is refused (`plans`, after Cerebro 0.1.8's plan providers). `local/<model>` embeds with
+     fastembed on the CPU (`local`, the `local` extra). A provider says how it is reached (`Provider.runs`: http,
+     plan, or local), and only http takes a key or a base URL.
      - **Decisions without token probabilities.** Claude's API returns none, so `choose` asks for one probability per
        option of each question, summing to 1, up to 40 questions a request (`JUDGE_SYSTEM`, Cerebro's judge prompt).
        A reply that leaves a question out, or gives the wrong count, is asked again, and not cached. The answers take
        System One's shape, so every step reads them as it reads Jev's. This changes what a probability is: a stated
        confidence, not a token probability, and the floors and bars were set on Jev's. Per-model floors, as Rune has,
        are the next step if Claude is kept.
-     - **First numbers** (Haiku 5.5 at low effort for `choose`, Sonnet 5.5 at medium for `generate`, bge-small-en-v1.5
-       for `embed`): linking F1 0.91, the same as Jev; `grounded_cases` 0.94 (Jev 1.0, OpenAI 0.88); diligence 14 of
-       15 (Jev 15); demo 0.6 (Jev, Rune, and OpenAI 0.8); `slip_notes` kept 4 padded facts (Jev 0, OpenAI 3). A call
-       takes about 4 s, most of it starting the program, against about 1 s for OpenAI and well under 1 s for Jev,
-       and costs about $0.0014 at Anthropic's list prices, which the plan pays instead.
-     - **Not covered.** The large suites (NBA, MediaSum, the SEC and CUAD contracts) were not run on Claude: about
-       130,000 calls, roughly 18 hours at 8 calls at once.
+     - **Numbers** (Haiku 5.5 at low effort for `choose`, Sonnet 5.5 at medium for `generate`, bge-small-en-v1.5 for
+       `embed`): linking F1 0.91, the same as Jev; `grounded_cases` 0.94 (Jev 1.0, OpenAI 0.88); diligence 14 of 15
+       (Jev 15); demo 0.6 (Jev, Rune, and OpenAI 0.8); `slip_notes` kept 4 padded facts (Jev 0, OpenAI 3). On larger
+       suites (2026-12-08): NBA playoffs passed 11 of 11 checks (3,754 facts, about 7 hours wall-clock), and MediaSum
+       held-out first 30 transcripts scored 0.90, 1.0, 1.0, and 0.97 at 256, 512, 2,048, and 8,192 tokens (close to
+       Jev and well above OpenAI-only).
+     - **Speed.** Each call starts a new `claude -p` process and takes about 4 to 5 seconds (against well under 1 s
+       for Jev), so it is slow and meant as an opt-in provider for someone with a Claude plan ingesting a few
+       documents, never a default. The docs must state this clearly.
 

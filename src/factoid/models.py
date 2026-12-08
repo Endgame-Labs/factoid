@@ -740,7 +740,16 @@ class ModelClient:
                     **model.params}
         if json_mode:
             body["response_format"] = {"type": "json_object"}
-        data, _ = self._post(step or workload, model, "/chat/completions", body, cache_kind="generate")
+        try:
+            data, _ = self._post(step or workload, model, "/chat/completions", body, cache_kind="generate")
+        except ModelError as err:
+            # A reasoning model's thinking counts against max_completion_tokens, so a long answer can run out before
+            # it is written. That request alone is sent again with four times the room; the rest stay as cached.
+            if not (model.provider_name == "openai" and err.status == 400 and "max_tokens" in str(err)
+                    and "max_completion_tokens" not in model.params):
+                raise
+            body = {**body, "max_completion_tokens": max_tokens * 4}
+            data, _ = self._post(step or workload, model, "/chat/completions", body, cache_kind="generate")
         choices = data.get("choices") or []
         if not choices:
             raise ModelError(f"{model.name}: no choices in response")
