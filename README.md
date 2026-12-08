@@ -138,15 +138,17 @@ Keys are checked for spaces, control characters, and terminal escape codes, and 
 only, and is stored at `~/.factoid/projects/<id>/.env`, where `<id>` is the project's `id` in `pyproject.toml`; keys
 never go in the project folder. A project's keys beat `~/.factoid/.env`. An environment variable with the standard name, such as `FIREWORKS_API_KEY`, takes precedence.
 
-Each provider has a base URL variable, like `FIREWORKS_BASE_URL`. Base URLs can go in the same `.env` files as keys.
-Setting one sends that provider's calls to another address, like a gateway or proxy that adds credentials itself. With a
-base URL set, a key is optional; if set, it is still sent. Calls without a key or base URL fail at once with an error
-naming the missing key and `factoid keys set`.
+Each provider has a base URL variable, like `FIREWORKS_BASE_URL`, and an extra headers variable, like
+`FIREWORKS_HEADERS`. Both can go in the same `.env` files as keys. Setting a base URL sends that provider's calls to
+another address, like a gateway or proxy that adds credentials itself. With a base URL set, a key is optional; if set,
+it is still sent. `<PROVIDER>_HEADERS` takes a JSON object of extra HTTP headers to send on each call. Calls without a
+key or base URL fail at once with an error naming the missing key and `factoid keys set`.
 
 An app that keeps keys in a secrets store can pass one to a model in code instead:
-`Model("fireworks/glm-5p3-flash", api_key=lambda: vault.read("fireworks"))`. The key can be a string or a function.
-A function is called for each request, so a rotated key is picked up. `base_url=` sets the address the same way.
-Neither one goes into a request body, the call cache, or the model's repr.
+`Model("fireworks/glm-5p3-flash", api_key=lambda: vault.read("fireworks"))`. The key can be a string or a function. A
+function is called for each request, so a rotated key is picked up. `base_url=` sets the address in code, and
+`headers=` passes a dict of HTTP headers or a function returning one, merged over `<PROVIDER>_HEADERS`. None of these
+go into a request body, the call cache, or the model's repr.
 
 Here is `factoid doctor` for a project made with `--models openai`, with its key set:
 
@@ -191,9 +193,11 @@ nothing, and gives the same result. Both `ingest` and `eval` print how many call
 `eval` replays almost everything, so its first score is a rescoring of saved answers. Pass `--fresh` on either command
 to call the models again.
 
-The cache holds the text of every request and answer, document text included. A project that must not keep third-party
-text sets `call_log = "metadata"` in its settings, which keeps only the model, step, and tokens of each call, or
-`call_log = "none"`, which keeps nothing. Either way, nothing replays.
+The cache holds the text of every request and answer, document text included. Embedding vectors are packed as binary
+float32 in `calls.db` by default. A project that must not keep third-party text sets `call_log = "metadata"` in its
+settings, which keeps only the model, step, and tokens of each call, or `call_log = "none"`, which keeps nothing.
+Either way, nothing replays. `call_log` also accepts a per-workload dict, like `{"embed": "metadata"}`, or a `CallLog`
+subclass overriding `mode_for`, `pack_response`, or `unpack_response`.
 
 The store keeps each document's text too, in its documents, chunks, revisions, and quotes. Set
 `keep_document_text = False` to keep none of it. The store then keeps each document's uri, title, metadata, and content
@@ -924,9 +928,12 @@ Chunk.search("assignment consent", about=agreement)               # search sourc
 ```
 
 Search weights each fact's score by the probability that the fact is still valid at `as_of=` (now by default), so stale
-facts stay findable while ranking lower. Pass `freshness="any"` to disable freshness weighting for historical queries,
-or `valid_at=` to filter to facts likely still valid. Source chunks live in their own namespace and are searched with
-`Chunk.search(...)`. Searching facts and chunks together in one ranked list is planned.
+facts stay findable while ranking lower. A bare `YYYY-MM-DD` date in `as_of=` means end of day UTC (`23:59:59Z`). Facts
+with `valid_from` after `as_of` get 0 validity. Pass `freshness="any"` to disable freshness weighting for historical
+queries, or `valid_at=` to filter to facts likely still valid. A `ProseDocument` subclass can set
+`extract_prior_states = True` to also emit prior states from change sentences, like "cut the price from $15 to $2".
+Source chunks live in their own namespace and are searched with `Chunk.search(...)`. Searching facts and chunks
+together in one ranked list is planned.
 
 `factoid stats` counts documents, facts, and entities by class and counts facts by status. It also reports facts with
 no trait, unlinked mentions, single-fact entities, facts past their expected validity, and open contradictions. Pass
@@ -1065,8 +1072,8 @@ curl "http://127.0.0.1:8765/search?q=liability%20cap&as_of=2026-06-01"
 ```
 
 Each fact includes its text, status, traits, dates, quotes, mentions, its document's uri and metadata, and the
-probability that it still holds now (`still_valid`). A bare date in `as_of` means midnight UTC. Errors return `{"error": ...}` with a 400, 401, or 404
-status.
+probability that it still holds now (`still_valid`). A bare date in `as_of` means end of day UTC (23:59:59Z). Errors
+return `{"error": ...}` with a 400, 401, or 404 status.
 
 The server listens on 127.0.0.1 by default. To serve other machines, set `FACTOID_API_TOKEN` and pass `--host`. Every
 request then requires `Authorization: Bearer <token>`. Writes run one at a time; reads do not wait for them. The
