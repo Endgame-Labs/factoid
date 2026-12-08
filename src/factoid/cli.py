@@ -904,7 +904,7 @@ def prompts_show(target: str) -> None:
 
 TURBOPUFFER = {"env": "TURBOPUFFER_API_KEY", "url": "https://turbopuffer.com/dashboard",
                "for": "search, only when settings.py sets search = Turbopuffer(...)"}
-KEY_CHOICES = sorted([*PROVIDERS, "turbopuffer"])
+KEY_CHOICES = sorted([*(name for name, p in PROVIDERS.items() if p.key_env), "turbopuffer"])
 
 
 def _key_env(provider: str) -> str:

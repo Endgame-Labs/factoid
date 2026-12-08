@@ -57,7 +57,8 @@ def test_check_models_names_providers_that_cannot_serve_a_workload():
 
 
 def test_every_provider_says_where_to_get_a_key():
-    assert all(p.key_url.startswith("https://") for p in PROVIDERS.values())
+    assert all(p.key_url.startswith("https://") for p in PROVIDERS.values() if p.runs == "http")
+    assert all(p.access for p in PROVIDERS.values() if p.runs != "http")  # no key: says how to set it up instead
     assert PROVIDERS["typesafe"].key_url == "https://console.typesafe.ai/keys"
 
 

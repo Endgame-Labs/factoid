@@ -91,6 +91,16 @@ needs. Not every provider serves every workload:
 | `fireworks` | `choose`, `generate`, `embed`, and `rerank` | <https://app.fireworks.ai/settings/users/api-keys> |
 | `openai` | `choose`, `generate`, and `embed` | <https://platform.openai.com/api-keys> |
 | `openrouter` | `generate` | <https://openrouter.ai/settings/keys> |
+| `claude-code` | `choose` and `generate` | No key: Claude Code's `claude` program, signed in on your Claude plan (slow: 4 to 5 seconds a call) |
+| `local` | `embed` | No key: a model on this machine, with `pip install "factoid[local]"` |
+
+`claude-code/<model>`, such as `claude-code/claude-haiku-5-5`, runs on the Claude plan the `claude` program is signed
+in on. It is slow: every call starts a new headless `claude -p` process and takes about 4 to 5 seconds. A large ingest
+takes hours, so this provider fits someone with a Claude plan ingesting a few documents. It never uses an API key: a
+sign-in by key is refused, and no key, token, or base URL in Factoid's environment reaches the program. Claude returns
+no token probabilities, so for `choose` it is asked for a probability for each option and states how sure it is. The
+fact eval floors were set on Jev's probabilities and are not tuned for these. Claude has no embedding model;
+`local/BAAI/bge-small-en-v1.5` embeds on the CPU with fastembed.
 
 `factoid models` and `factoid doctor` name any workload whose provider cannot serve it. Cloudflare's Clef, as a
 decision model, is planned and not built yet.

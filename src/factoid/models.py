@@ -62,6 +62,9 @@ class Provider:
     kinds: tuple[str, ...]  # which workloads it can serve
     key_url: str = ""  # where a person gets a key
     access: str = ""  # how to get access, when a key is not self-serve
+    #: How calls reach it: "http" (an API), "plan" (a program signed in on a plan, see `plans`), or "local" (a model
+    #: on this machine, see `local`). Only "http" takes a key or a base URL.
+    runs: str = "http"
 
     @property
     def base_url_env(self) -> str:
@@ -77,11 +80,22 @@ class Provider:
         return value or None
 
     def ready(self) -> bool:
-        """A key is set, or a base URL is, for a gateway that adds credentials itself."""
+        """A key is set, or a base URL is, for a gateway that adds credentials itself. A plan's program is
+        installed, or a local model's library is."""
+        if self.runs == "plan":
+            from . import plans
+            return plans.installed()
+        if self.runs == "local":
+            from . import local
+            return local.installed()
         load_keys()
         return bool(self.api_key() or os.environ.get(self.base_url_env, "").strip())
 
     def missing_key(self) -> str:
+        if self.runs == "plan":
+            return "the claude program is not installed: install Claude Code and sign in, or set FACTOID_CLAUDE"
+        if self.runs == "local":
+            return 'local embeddings need fastembed: pip install "factoid[local]"'
         return (f"no {self.key_env} is set. Set one with `factoid keys set {self.name}`, or set {self.base_url_env} "
                 f"to a gateway that adds credentials itself.")
 
@@ -122,7 +136,15 @@ PROVIDERS: dict[str, Provider] = {
         ("generate",),
         key_url="https://openrouter.ai/settings/keys",
     ),
+    # Claude Code's `claude -p` on the person's own plan, with no key (see `plans`).
+    "claude-code": Provider("claude-code", "", "", ("choose", "generate"), access="run claude, then /login, once",
+                            runs="plan"),
+    # A model on this machine (see `local`), with no key.
+    "local": Provider("local", "", "", ("embed",), access='pip install "factoid[local]"', runs="local"),
 }
+
+#: Questions one stated-probability decision request asks at most; more go in further requests.
+JUDGE_QUESTIONS = 40
 
 #: What each workload is for, in the words `factoid keys` and `factoid models` use.
 WORKLOADS = {
@@ -493,12 +515,24 @@ class ModelClient:
             if found is not None:
                 cached, saved_by = found
                 self.meter.add(workload, hit=True, input_tokens=0, output_tokens=0, seconds=0.0, cost=0.0,
-                               full_cost=_cost(model, *_tokens(cached)),
+                               full_cost=cached.get("list_cost", _cost(model, *_tokens(cached))),
                                older=saved_by != self.log.factoid, step=current_step())
                 return cached, True
         provider = model.provider
         if not model.ready():
             raise ModelError(f"{model.name}: {provider.missing_key()}")
+        if provider.runs != "http":
+            started = time.monotonic()
+            data = self._off_http(model, url_path, body)
+            seconds = time.monotonic() - started
+            tokens_in, tokens_cached, tokens_out = _usage(data)
+            # A plan pays: nothing is spent per call, and `list_cost` is what the call would cost at API prices.
+            self.meter.add(workload, hit=False, input_tokens=tokens_in, output_tokens=tokens_out, seconds=seconds,
+                           step=current_step(), cost=0.0, full_cost=data.get("list_cost", 0.0))
+            if check is not None:
+                check(data)
+            self.log.put(key, workload, model.name, body, data, tokens_in, tokens_out, seconds, step=current_step())
+            return data, False
         url = model.base_url() + url_path
         started = time.monotonic()
         response = None
@@ -573,6 +607,8 @@ class ModelClient:
             names_for.setdefault(key, []).append(name)
         if model.provider_name == "openai":
             answers = self._ask_decisions(model, state, by_key)
+        elif model.provider.runs == "plan":
+            answers = self._ask_judge(model, state, by_key)
         else:
             # TypeSafe's Jev and Fireworks' Rune both speak System One.
             path = "/v1/systemone" if model.provider_name == "typesafe" else "/systemone"
@@ -619,6 +655,63 @@ class ModelClient:
                 raise ModelError(f"{model.name}: refused to answer {by_key[key].instructions!r}")
             answers[key] = _from_decisions(raw)
         return answers
+
+    def _ask_judge(self, model: Model, state: Any, by_key: dict[str, Question]) -> dict[str, Any]:
+        """Ask a model with no token probabilities for a stated probability of each option (`plans.JUDGE_SYSTEM`),
+        `JUDGE_QUESTIONS` at most per request, and return the answers in System One's shape."""
+        keys = list(by_key)
+        answers: dict[str, Any] = {}
+        for start in range(0, len(keys), JUDGE_QUESTIONS):
+            part = keys[start:start + JUDGE_QUESTIONS]
+            short = {f"q{n}": key for n, key in enumerate(part, 1)}  # a model copies `q7` back, and miscopies a hash
+            questions = [{"id": id, "question": by_key[key].instructions, "options": _judge_options(by_key[key])}
+                         for id, key in short.items()]
+            body = {"model": model.wire_id(), "state": state, "questions": questions, **model.params}
+            data, _ = self._post("choose", model, "/judge", body)
+            got = {row["id"]: row["probabilities"] for row in data["answers"]}
+            for id, key in short.items():
+                answers[key] = _from_judge(by_key[key], got[id])
+        return answers
+
+    def _off_http(self, model: Model, url_path: str, body: dict[str, Any]) -> dict[str, Any]:
+        """A request for a provider that is not an API: a plan's program, or a local model. The reply comes back in
+        the shape the HTTP path reads. A failed plan call is tried again, three tries in all."""
+        if model.provider.runs == "local":
+            from . import local
+
+            texts = list(body["input"])
+            vectors = local.embed(model.wire_id(), texts)
+            return {"data": [{"index": i, "embedding": v} for i, v in enumerate(vectors)],
+                    "usage": {"prompt_tokens": sum(len(t) for t in texts) // 4}, "list_cost": 0.0}
+        from . import plans
+
+        effort = body.get("effort")
+        for attempt in range(3):
+            try:
+                if url_path == "/judge":
+                    done = plans.judge(model.wire_id(), body["state"], body["questions"], effort=effort)
+                    rows = (done.get("structured_output") or {}).get("answers")
+                    _check_judged(body["questions"], rows)
+                    return {"answers": rows, "usage": _plan_usage(done), "list_cost": done.get("total_cost_usd")}
+                messages = body["messages"]
+                system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+                prompt = "\n\n".join(m["content"] for m in messages if m["role"] != "system")
+                if body.get("response_format"):
+                    prompt += "\n\nAnswer with one JSON object only, with no text or code fence around it."
+                done = plans.ask(model.wire_id(), system, prompt, effort=effort)
+                text = str(done.get("result") or "")
+                if body.get("response_format"):
+                    text = _unfenced(text)
+                return {"choices": [{"message": {"content": text}}], "usage": _plan_usage(done),
+                        "list_cost": done.get("total_cost_usd")}
+            except plans.PlanError as err:
+                if err.limited or attempt == 2:
+                    raise ModelError(f"{model.name}: {err}", model=model.name) from err
+                time.sleep(2 ** (attempt + 1))
+            except ModelError:
+                if attempt == 2:
+                    raise
+        raise AssertionError("unreachable")
 
     # -- generate -------------------------------------------------------------------------------------------
 
@@ -692,6 +785,63 @@ class ModelClient:
         for row in data.get("data") or data.get("results") or []:
             scores[row["index"]] = float(row.get("relevance_score", row.get("score", 0.0)))
         return scores
+
+
+def _judge_options(question: Question) -> list[str]:
+    """A question's options, as `plans.JUDGE_SYSTEM` lists them."""
+    if isinstance(question, Noul):
+        return [f"yes: {question.true}" if question.true != "Yes." else "yes",
+                f"no: {question.false}" if question.false != "No." else "no"]
+    if isinstance(question, Choice):
+        return [f"{name}: {meaning}" if meaning != name else name for name, meaning in question.options]
+    if isinstance(question, Score):
+        return list(question.levels)
+    raise ModelError(f"unknown question type {question.type!r}")
+
+
+def _check_judged(questions: list[dict[str, Any]], rows: Any) -> None:
+    """Raise `ModelError` unless `rows` gives each question one non-negative number per option, not all zero."""
+    if not isinstance(rows, list):
+        raise ModelError("the judge gave no answers")
+    got = {str(r.get("id")): r.get("probabilities") for r in rows if isinstance(r, dict)}
+    for q in questions:
+        numbers = got.get(q["id"])
+        if not (isinstance(numbers, list) and len(numbers) == len(q["options"])
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 for v in numbers)
+                and sum(numbers) > 0):
+            raise ModelError(f"the judge gave no probability for each option of {q['id']}")
+
+
+def _from_judge(question: Question, numbers: list[float]) -> dict[str, Any]:
+    """Stated probabilities in System One's shape, which `_answer` reads, scaled to sum to 1."""
+    total = float(sum(numbers))
+    shares = [float(v) / total for v in numbers]
+    if isinstance(question, Noul):
+        return {"noul": shares[0]}
+    if isinstance(question, Choice):
+        return {"probabilities": {name: p for (name, _), p in zip(question.options, shares)}}
+    if isinstance(question, Score):
+        return {"score": sum(i * p for i, p in enumerate(shares)),
+                "probabilities": {str(i): p for i, p in enumerate(shares)}}
+    raise ModelError(f"unknown question type {question.type!r}")
+
+
+def _plan_usage(done: dict[str, Any]) -> dict[str, Any]:
+    """A plan call's usage in the shape `_usage` reads: cache reads and writes count as input."""
+    u = done.get("usage") or {}
+    cached = int(u.get("cache_read_input_tokens") or 0)
+    total_in = int(u.get("input_tokens") or 0) + cached + int(u.get("cache_creation_input_tokens") or 0)
+    return {"input_tokens": total_in, "output_tokens": int(u.get("output_tokens") or 0),
+            "prompt_tokens_details": {"cached_tokens": cached}}
+
+
+def _unfenced(text: str) -> str:
+    """A JSON reply without a code fence around it."""
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+        text = text.rsplit("```", 1)[0]
+    return text.strip()
 
 
 def _decisions_question(key: str, question: Question) -> dict[str, Any]:
