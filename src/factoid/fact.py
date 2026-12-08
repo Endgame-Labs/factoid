@@ -7,6 +7,7 @@ behavior around them. Many projects have one fact class, and many have a few for
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time as _time
 from collections.abc import Iterable
@@ -14,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from .dates import format_datetime, now, parse_datetime
+from .dates import format_datetime, now, parse_datetime, parse_query_datetime
 from .fact_evals import DecisionFloors, EvalResult, FactEval, Nli
 from .judge import Choice, Judgments, Noul, Question
 from .runtime import ModelCalls, Registered, current, stored_name
@@ -78,7 +79,9 @@ RESOLVE_ANSWERS: dict[str, str] = {
     "duplicate": "The new fact states the same claim as the stored fact.",
     "supersedes": "The new fact replaces a value the stored fact gave, which was true until then.",
     "ends": "The new fact says the state in the stored fact stopped, without giving a new value.",
-    "corrects": "The new fact shows the stored fact was wrong from the start.",
+    "corrects": "The new fact explicitly corrects or disproves the stored fact, showing it was wrong from the start. "
+                "Two reports that merely give different dates or figures for the same event without one saying the "
+                "other was wrong do not correct each other.",
     "contradicts": "The two facts cannot both be true at the same time and in the same case, and neither replaces "
                    "the other.",
     "unrelated": "The facts are about different things, or both can be true at once, such as a rule and an exception "
@@ -88,15 +91,22 @@ RESOLVE_ANSWERS: dict[str, str] = {
 }
 
 
-#: Resolve settings for decision models other than the default. Rune calls many pairs a supersession that only refer
-#: to what changed, at probabilities a floor cannot separate from real ones, so each of its changes is checked with
-#: `resolve_verify_question` (SPEC decision 94). Rune is also surer of a contradiction than Jev, so it needs a higher
-#: bar to flag one (decisions 140 and 158). Its probabilities could not tell a real contradiction from two facts about
-#: different occasions, so its bar is low and each contradiction is checked with `contradiction_check_questions`
-#: (decision 161).
+#: Resolve settings for decision models other than the default. Rune degrades when comparing many candidates in one
+#: request (issue #53, #50), so its resolve batch is capped at 4. It calls many pairs a supersession that only refer
+#: to what changed or describe another row or activity, so each of its changes is checked with `resolve_verify_question`
+#: and `resolve_verify_same_item` (SPEC decision 94, issue #65). Rune is also surer of a contradiction than Jev, so its
+#: bar is low and each contradiction is checked with `contradiction_check_questions` (decision 161, issue #37).
 MODEL_RESOLVE: dict[str, dict[str, Any]] = {
-    "fireworks/rune": {"verify": 0.5, "contradiction": 0.4, "contradiction_check": 0.6},
+    "fireworks/rune": {"batch": 4, "verify": 0.6, "contradiction": 0.4, "contradiction_check": 0.55},
 }
+
+_NUMBER_TOKEN = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _has_new_numbers(new_text: str, stored_text: str) -> bool:
+    """True when `new_text` contains a numeric token not verbatim in `stored_text`."""
+    new_nums = set(_NUMBER_TOKEN.findall(new_text))
+    return bool(new_nums and (new_nums - set(_NUMBER_TOKEN.findall(stored_text))))
 
 
 class Fact(Registered, ModelCalls):
@@ -153,6 +163,8 @@ class Fact(Registered, ModelCalls):
     assess_with_evaluate: ClassVar[bool] = True
     #: The longest fact sentence `validate` accepts, in characters.
     max_length: ClassVar[int] = 600
+    #: Candidates between `max_length` and this cap go to repair to be split instead of being dropped at validate.
+    hard_max_length: ClassVar[int] = 4000
 
     # -- level 3: wording -----------------------------------------------------------------------------------
 
@@ -170,14 +182,27 @@ class Fact(Registered, ModelCalls):
     #: How many stored facts one resolve request compares; None asks about all candidates at once. None here takes
     #: the decision model's value from `MODEL_RESOLVE`.
     resolve_batch: ClassVar[int | None] = None
-    #: When set, a supersession, end, or correction is checked with `resolve_verify_question` and dropped below this
-    #: probability. None here takes the decision model's value from `MODEL_RESOLVE`.
+    #: When set, a supersession, end, or correction is checked with `resolve_verify_question` (and
+    #: `resolve_verify_same_item`, when set) and dropped below this probability. None here takes the decision model's
+    #: value from `MODEL_RESOLVE`.
     resolve_verify: ClassVar[float | None] = None
     resolve_verify_question: ClassVar[str] = (
-        "Does stored fact {key} itself state a term, amount, date, party, place, or rule that the new fact sets "
-        "differently, so that what stored fact {key} says stops being true when the new fact takes effect? Answer no "
-        "if stored fact {key} only refers to or depends on what changed, if it is about a different agreement or "
-        "signing, or if both facts can be true at once."
+        "Does stored fact {key} itself state a term, amount, date, party, place, or rule that the new fact replaces "
+        "or ends, so that what stored fact {key} says stops being true when the new fact takes effect? Answer no if "
+        "stored fact {key} is a past event that still happened, only refers to or depends on what changed, is about a "
+        "different agreement or signing, or if both facts can be true at once."
+    )
+    #: Asked alongside `resolve_verify_question` to stop one table row, project, or activity from retiring another.
+    resolve_verify_same_item: ClassVar[str | None] = (
+        "Are the new fact and stored fact {key} about the exact same specific item, project, activity, table row, "
+        "agreement, or term (not a different row, column, activity, project, figure, or line item)?"
+    )
+    #: When a candidate judged `duplicate` carries numbers or dates not verbatim in the stored fact, confirm that the
+    #: stored fact already covers them and drop `duplicate` below this probability (issues #50, #51). None turns it off.
+    duplicate_check: ClassVar[float | None] = 0.5
+    duplicate_check_question: ClassVar[str] = (
+        "Does stored fact {key} already state every specific amount, figure, date, and term that the new fact states, "
+        "about the same single transaction or item?"
     )
     #: When set, a contradiction is checked with `contradiction_check_questions`, asked in one request, and kept only
     #: if the yes answers multiplied together, times the no answer to `contradiction_check_part`, reach this
@@ -189,6 +214,9 @@ class Fact(Registered, ModelCalls):
                   "as the same count, score, result, date, choice, or the same person's view?",
         "differ": "For something both facts state a value for, does the new fact give a different value than stored "
                   "fact {key} gives?",
+        "same_item": "Are both facts definitely about the same single specific item, row, project, activity, or "
+                     "transaction, so they cannot be two separate entries, charges, projects, or counts of different "
+                     "things?",
     }
     #: Asked with `contradiction_check_questions`; a yes here counts against the contradiction.
     contradiction_check_part: ClassVar[str] = (
@@ -276,7 +304,7 @@ class Fact(Registered, ModelCalls):
 
     def valid_at(self, at: datetime | str | None = None) -> float:
         """The probability this fact is still true at `at` (now by default)."""
-        moment = parse_datetime(at) if at is not None else now()
+        moment = parse_query_datetime(at) if at is not None else now()
         seen = max((parse_datetime(q.said_at) for q in self.quotes if q.said_at), default=self.source_datetime)
         if self.status in ("superseded", "ended") and self.valid_until is None:
             return 0.0
@@ -371,7 +399,7 @@ class Fact(Registered, ModelCalls):
     def repair(self, result: EvalResult) -> list[str]:
         """One repair for a near miss: a rewording, or a split into several facts when it states several claims.
         Returns the new sentences, or an empty list."""
-        split = any(name.endswith(".atomic") for name in result.failed)  # several claims: a rewording cannot fix it
+        split = any(name.endswith((".atomic", ".too_long")) for name in result.failed)  # several claims or too long
         # Repair sees the document's title and context, as the extractor did: a cited sentence such as "The
         # expiration date is extended to March 26, 2006" does not name the parties, and the title does.
         document, wording = None, type(self).repair_prompt
@@ -407,7 +435,7 @@ class Fact(Registered, ModelCalls):
                         "text_before": doc.text_before_facts(facts)}
             guidance.insert(0, str(getattr(type(doc), "repair_guidance", "")).strip())
         items = [{"key": f"R{n}", "fact": fact, "failed": result.failed, "passages": [q.text for q in fact.quotes],
-                  "split": any(name.endswith(".atomic") for name in result.failed),
+                  "split": any(name.endswith((".atomic", ".too_long")) for name in result.failed),
                   "trim": any(name.endswith(".grounded") for name in result.failed)}
                  for n, (fact, result) in enumerate(zip(facts, results), 1)]
         prompt = render(cls.repair_batch_prompt, items=items, document=document,
@@ -542,9 +570,44 @@ class Fact(Registered, ModelCalls):
         if verify is not None:
             changes = [o for o in out if o[0] in ("supersedes", "ends", "corrects")]
             if changes:
-                sure = batched([o[1] for o in changes], lambda key: Noul(klass.resolve_verify_question.format(key=key)))
+                same_q = klass.resolve_verify_same_item
+                if same_q:
+                    def verify_group(group: list[Fact]) -> list[float]:
+                        keys = [f"F{i + 1}" for i in range(len(group))]
+                        state = {"new_fact": new_fact, "stored_facts": {
+                            key: {"text": shown(other.text), "date": _fmt(other.valid_from or other.source_datetime),
+                                  "source": app.document_title(other.document_id)} for key, other in zip(keys, group)}}
+                        asked = {}
+                        for key in keys:
+                            asked[key] = Noul(klass.resolve_verify_question.format(key=key))
+                            asked[f"{key}_same"] = Noul(same_q.format(key=key))
+                        got = app.client.ask(state, asked)
+                        return [float(got[key]) * float(got[f"{key}_same"]) for key in keys]
+
+                    size = batch or len(changes)
+                    sure = [p for i in range(0, len(changes), size)
+                            for p in verify_group([o[1] for o in changes[i:i + size]])]
+                else:
+                    sure = batched([o[1] for o in changes],
+                                   lambda key: Noul(klass.resolve_verify_question.format(key=key)))
                 dropped = {id(o[1]) for o, p in zip(changes, sure) if float(p) < verify}
                 out = [o for o in out if id(o[1]) not in dropped]
+        elif self.expires == "estimated":
+            # An ongoing state should not silently supersede an `expires: never` historical event (issue #42).
+            past_events = [o for o in out if o[0] == "supersedes" and o[1].expires == "never"]
+            if past_events:
+                sure = batched([o[1] for o in past_events],
+                               lambda key: Noul(klass.resolve_verify_question.format(key=key)))
+                dropped = {id(o[1]) for o, p in zip(past_events, sure) if float(p) < 0.5}
+                out = [o for o in out if id(o[1]) not in dropped]
+        dup_bar = klass.duplicate_check
+        if dup_bar is not None:
+            dups = [o for o in out if o[0] == "duplicate" and _has_new_numbers(self.text, o[1].text)]
+            if dups:
+                covered = batched([o[1] for o in dups],
+                                  lambda key: Noul(klass.duplicate_check_question.format(key=key)))
+                dropped = {id(o[1]) for o, p in zip(dups, covered) if float(p) < dup_bar}
+                out = [o for o in out if not (o[0] == "duplicate" and id(o[1]) in dropped)]
         return out
 
     @classmethod
@@ -599,6 +662,9 @@ class Fact(Registered, ModelCalls):
             for choice in sorted(answer, key=answer.get, reverse=True):
                 if answer[choice] >= bars.get(choice, klass.resolve_threshold):
                     if choice != "unrelated":
+                        if (choice in ("supersedes", "ends", "corrects")
+                                and mine is not None and theirs is not None and mine < theirs):
+                            break
                         out.append((choice, other, answer[choice]))
                     break
                 if choice in bars:

@@ -704,7 +704,7 @@ def test_resolve_batch_asks_about_one_stored_fact_per_request(make_app, fake, mo
 def test_rune_gets_its_resolve_check_by_default(make_app, fake):
     app = build(make_app, fake)
     fake.models["choose"] = type("M", (), {"name": "fireworks/rune"})()
-    assert SourceFact.resolve_settings(app) == (None, 0.5)
+    assert SourceFact.resolve_settings(app) == (4, 0.6)
     fake.models["choose"] = "fake"
     assert SourceFact.resolve_settings(app) == (None, None)
 

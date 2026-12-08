@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeVar
 
-from .dates import format_datetime, now, parse_datetime
+from .dates import format_datetime, now, parse_datetime, parse_query_datetime
 from .document import Document, ProseDocument, Raw, Replacement, UnclaimedDocument, classify_raw
 from .entity import Entity, join_by_name
 from .fact import Fact, Mention, Quote
@@ -38,7 +38,7 @@ from .store import text_hash
 from .structured import StructuredDocument, header_of
 from .validity import LIFETIME_RANGES
 
-__all__ = ["Contradiction", "Factoid", "IngestResult", "Rejected", "SearchHit"]
+__all__ = ["Confirmed", "Contradiction", "Factoid", "IngestResult", "Rejected", "SearchHit"]
 
 T = TypeVar("T")
 R = TypeVar("R")
@@ -55,12 +55,25 @@ class Rejected:
 
 
 @dataclass
+class Confirmed:
+    """A candidate fact judged a duplicate of a stored fact."""
+
+    text: str
+    fact_id: str
+    document_id: str | None = None
+    confidence: float | None = None
+    quotes: list[str] = field(default_factory=list)
+    other_outcomes: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass
 class IngestResult:
     document: Document
     facts: list[Fact]
     rejected: list[Rejected]
     duplicates: int = 0
     unchanged: bool = False  # the document was stored already with the same text, class, and metadata; skipped
+    confirmed: list[Confirmed] = field(default_factory=list)
 
 
 @dataclass
@@ -111,11 +124,13 @@ class Factoid:
         data = Path(data_dir) if data_dir else settings.data_path(self.root)
         self.data_dir = None if in_memory else data
         self.store = _store(settings.store, self.root, data, in_memory=in_memory, data_dir_given=data_dir is not None)
-        self.calls = CallLog(Path(calls_path) if calls_path else None if in_memory else data / "calls.db",
-                             mode=settings.call_log)
-        if not settings.keep_document_text and settings.call_log == "full":
-            print("warning: keep_document_text is False, but call_log is \"full\", so .factoid/calls.db still keeps "
-                  "the text of every model request. Set call_log to \"metadata\" or \"none\" to keep no document "
+        log_path = Path(calls_path) if calls_path else None if in_memory else data / "calls.db"
+        self.calls = _call_log(settings.call_log, log_path)
+        keeps_bodies = (settings.call_log == "full" or (
+            isinstance(settings.call_log, dict) and any(v == "full" for v in settings.call_log.values())))
+        if not settings.keep_document_text and keeps_bodies:
+            print("warning: keep_document_text is False, but call_log keeps full bodies, so .factoid/calls.db still "
+                  "keeps the text of every model request. Set call_log to \"metadata\" or \"none\" to keep no document "
                   "text.", file=sys.stderr)
         self.meter = Meter()
         self.client = ModelClient(settings.all_models(), self.calls, self.meter,
@@ -142,6 +157,7 @@ class Factoid:
         self._name_checks: dict[str, bool] = {}
         self.rejected: list[Rejected] = []
         self._duplicates: Counter[str] = Counter()
+        self._confirmed: dict[str, list[Confirmed]] = {}
         self.skipped_evals: Counter[str] = Counter()  # fact evals that did not run, such as nli with no model, by note
         self._revising: dict[str, dict[str, str]] = {}  # by document: the old revision's standing fact ids by text
         # By document being revised: standing facts its earlier version confirmed, with this version's confirmations.
@@ -274,6 +290,7 @@ class Factoid:
         # Documents can ingest in parallel threads, so rejects and duplicates are kept by document.
         before = len(self.rejected)
         self._duplicates.pop(item.id, None)
+        self._confirmed.pop(item.id, None)
         self._pending[item.id], self._later_changes[item.id] = [], []
         try:
             self._drop_pending(item.id, "an earlier ingest of its document did not finish")
@@ -287,7 +304,8 @@ class Factoid:
         self.finish_revision(item)
         self.store.finish_document(item.id, item.content_hash)
         rejected = [r for r in self.rejected[before:] if r.document_id == item.id]
-        return IngestResult(item, facts, rejected, self._duplicates.pop(item.id, 0))
+        return IngestResult(item, facts, rejected, self._duplicates.pop(item.id, 0),
+                            confirmed=self._confirmed.pop(item.id, []))
 
     @activates
     def ingest_text(self, text: str, *, document_type: type[Document] | None = None,
@@ -351,6 +369,11 @@ class Factoid:
                 continue
             problems = run_step(fact, "validate")
             if problems:
+                klass = type(fact)
+                if (problems == ["too long for one fact"] and klass.repair_enabled
+                        and len(fact.text) <= klass.hard_max_length):
+                    kept.append(fact)
+                    continue
                 self.rejected.append(Rejected(fact.text, [f"validate: {p}" for p in problems],
                                               document_id=document.id))
                 continue
@@ -428,17 +451,25 @@ class Factoid:
                     t: i for t, i in self._revising.get(fact.document_id or "", {}).items() if i != other.id}
             fact.replaces = [o.id for o in replaced]
             outcome = [o for o in outcome if o[1].id not in old or (o[1].id in shared and o[0] != "duplicate")]
-        duplicate = next((other for answer, other, _ in outcome if answer == "duplicate"), None)
-        if duplicate is not None:
+        duplicate_entry = next(((other, score) for answer, other, score in outcome if answer == "duplicate"), None)
+        if duplicate_entry is not None:
+            duplicate, score = duplicate_entry
+            other_outcomes = [(ans, other.id) for ans, other, _ in outcome
+                              if ans != "duplicate" and other.id != duplicate.id]
             self._duplicates[fact.document_id] += 1
-            self._later(fact.document_id, lambda: self._confirm_as(duplicate, fact, context, outcome))
+            self._confirmed.setdefault(fact.document_id or "", []).append(Confirmed(
+                text=fact.text, fact_id=duplicate.id, document_id=fact.document_id, confidence=score,
+                quotes=[q.text for q in fact.quotes if q.text], other_outcomes=other_outcomes))
+            self._later(fact.document_id, lambda: self._confirm_as(duplicate, fact, context, outcome, score,
+                                                                   other_outcomes))
             return False
         self._later(fact.document_id, lambda: self._apply(fact, outcome))
         return True
 
     def _confirm_as(self, duplicate: Fact, fact: Fact, context: list[Mention],
-                    outcome: list[tuple[str, Fact, float]]) -> None:
-        self._confirm(duplicate, fact, context)
+                    outcome: list[tuple[str, Fact, float]], confidence: float | None = None,
+                    other_outcomes: list[tuple[str, str]] | None = None) -> None:
+        self._confirm(duplicate, fact, context, confidence=confidence, other_outcomes=other_outcomes)
         if type(fact).duplicate_applies_changes:
             self._apply_changes_as(duplicate, fact, outcome)
 
@@ -458,6 +489,9 @@ class Factoid:
         for answer, other, _ in outcome:
             step = {"supersedes": "supersede", "ends": "end", "corrects": "correct"}.get(answer)
             if step is None or other.id == confirmed.id:
+                continue
+            theirs = other.valid_from or other.source_datetime
+            if by.valid_from is not None and theirs is not None and by.valid_from < theirs:
                 continue
             run_step(by, step, other)
             self._settle_pairs(other.id, how="evidence", by=by.id, answer=answer)
@@ -623,6 +657,9 @@ class Factoid:
     def _first_check(self, fact: Fact) -> tuple[Any, EvalResult | None]:
         """The fact's checks, and what to ask its repair: its failures, or the targets it fell short of. None when it
         needs no repair."""
+        if len(fact.text) > type(fact).max_length:
+            too_long = EvalResult(passed=False, failed=["validate.too_long"], near_miss=True)
+            return too_long, too_long if type(fact).repair_enabled else None
         result = run_step(fact, "evaluate")
         if result is SKIPPED:
             return result, None
@@ -731,25 +768,64 @@ class Factoid:
         polish = result.passed and bool(result.short)
         attempts: list[dict[str, Any]] = []
         if asked is not None:
-            repaired = []
-            for text in ([] if texts is SKIPPED else texts or []):
+            raw_texts = [] if texts is SKIPPED else list(texts or [])
+            was_split = len(raw_texts) > 1 or any(n.endswith((".atomic", ".too_long")) for n in asked.failed)
+            repaired: list[tuple[Fact, bool, Any, list[dict[str, Any]]]] = []
+            seen_kept: set[str] = set()
+
+            def check_part(text: str) -> tuple[Fact, bool, Any]:
                 candidate = fact.copy(" ".join(text.split()))
+                problems = run_step(candidate, "validate")
+                if problems:
+                    failed = EvalResult(passed=False, failed=[f"validate: {p}" for p in problems])
+                    candidate.scores["repaired_from"] = fact.text
+                    return candidate, False, failed
                 second = run_step(candidate, "evaluate")
                 # Below a target, a repair counts when it passes and scores higher on each question it fell short on.
                 ok = second is SKIPPED or (second.passed and not (polish and any(
                     second.scores.get(n, 0.0) <= result.scores.get(n, 0.0)
                     for n in result.short)))
-                attempts.append({"text": candidate.text, "failed": [] if second is SKIPPED else
-                                 second.failed or [f"short: {n}" for n in second.short]})
                 if second is not SKIPPED:
                     self._record(candidate, second)
                 candidate.scores["repaired_from"] = fact.text
-                repaired.append((candidate, ok))
+                return candidate, ok, second
+
+            for text in raw_texts:
+                candidate, ok, second = check_part(text)
+                part_attempts: list[dict[str, Any]] = []
+                attempts.append({"text": candidate.text, "failed": [] if second is SKIPPED else
+                                 second.failed or [f"short: {n}" for n in second.short]})
+                if ok:
+                    if candidate.text in seen_kept:
+                        continue
+                    seen_kept.add(candidate.text)
+                elif (not polish and was_split and second is not SKIPPED and second.near_miss
+                        and not any(n.endswith(".atomic") for n in second.failed) and type(candidate).repair_enabled):
+                    retry = run_step(candidate, "repair", second)
+                    retry_texts = [] if retry is SKIPPED else list(retry or [])
+                    recovered = []
+                    for rtext in retry_texts:
+                        rcand, rok, rsecond = check_part(rtext)
+                        part_attempts.append({"text": rcand.text, "failed": [] if rsecond is SKIPPED else
+                                              rsecond.failed or [f"short: {n}" for n in rsecond.short]})
+                        if rok and rcand.text not in seen_kept:
+                            seen_kept.add(rcand.text)
+                            recovered.append((rcand, True, rsecond, []))
+                    if recovered:
+                        repaired.extend(recovered)
+                        continue
+                repaired.append((candidate, ok, second, part_attempts))
             # A failed fact keeps the repaired sentences that pass. A passing fact takes its repair only when every
             # sentence improves on it, so a split never drops part of a fact that was good enough.
-            kept = [c for c, ok in repaired if ok] if not polish else (
-                [c for c, _ in repaired] if repaired and all(ok for _, ok in repaired) else [])
+            kept = [c for c, ok, _, _ in repaired if ok] if not polish else (
+                [c for c, _, _, _ in repaired] if repaired and all(ok for _, ok, _, _ in repaired) else [])
             if kept:
+                if not polish:
+                    for candidate, ok, second, part_attempts in repaired:
+                        if not ok and second is not SKIPPED:
+                            self.rejected.append(Rejected(candidate.text, second.failed, second.scores,
+                                                          candidate.document_id, [q.text for q in candidate.quotes],
+                                                          part_attempts))
                 vectors = self.client.embed([c.text for c in kept])
                 for candidate, vector in zip(kept, vectors):
                     candidate.vector = vector
@@ -768,15 +844,17 @@ class Factoid:
         if result.note:
             fact.scores["note"] = result.note
 
-    def _confirm(self, existing: Fact, new: Fact, context: list[Mention]) -> None:
-        """A duplicate confirms a stored fact: its quotes are added, which restarts the clock, and so is the context
-        of its document. A document being revised that confirmed the fact before swaps its quotes and context when it
-        finishes."""
+    def _confirm(self, existing: Fact, new: Fact, context: list[Mention], *, confidence: float | None = None,
+                 other_outcomes: list[tuple[str, str]] | None = None) -> None:
+        """A duplicate confirms a stored fact: its quotes are added, which restarts the clock, a `fact.confirmed`
+        event is recorded, and the context of its document is added. A document being revised that confirmed the fact
+        before swaps its quotes and context when it finishes."""
         again = self._witnessed.get(new.document_id or "", {})
         if existing.id in again:
             again[existing.id].append((new, context))
             return
-        self.store.add_quotes(existing.id, [vars(q) for q in new.quotes])
+        self.store.confirm_fact(existing.id, [vars(q) for q in new.quotes], document_id=new.document_id,
+                                text=new.text, confidence=confidence, other_outcomes=other_outcomes)
         self._add_stored_context(existing, context)
 
     def _add_stored_context(self, fact: Fact, context: list[Mention], replace: bool = False) -> None:
@@ -1295,7 +1373,7 @@ class Factoid:
         vector = self.client.embed([query])[0]
         pool = max(self.settings.search_candidates, top_k)
         fused = self.index.hybrid(self.ns("facts"), query, vector, pool, filters or None)
-        moment = parse_datetime(as_of) if as_of is not None else now()
+        moment = parse_query_datetime(as_of) if as_of is not None else now()
         hits: list[SearchHit] = []
         for fact_id, score in fused:
             fact = self.load_fact(fact_id)
@@ -1308,7 +1386,7 @@ class Factoid:
                     as_of is None or fact.status not in ("superseded", "ended") or fact.valid_until is None):
                 continue
             p = fact.valid_at(moment)
-            if valid_at is not None and fact.valid_at(parse_datetime(valid_at)) < 0.5:
+            if valid_at is not None and fact.valid_at(parse_query_datetime(valid_at)) < 0.5:
                 continue
             weight = 1.0 if freshness in (False, "any") else (0.25 + 0.75 * p)
             hits.append(SearchHit(fact, score * weight, p))
@@ -1521,6 +1599,16 @@ class Factoid:
             if len(picked_entities) < n:
                 picked_entities.append({"name": row["name"], "facts": row["n"]})
         return {"facts": facts, "entities": entities}
+
+
+def _call_log(setting: Any, path: Path | None) -> CallLog:
+    """The call log `settings.call_log` names: a mode string, a per-workload dict, a `CallLog` subclass, or an
+    instance."""
+    if isinstance(setting, CallLog):
+        return setting
+    if isinstance(setting, type) and issubclass(setting, CallLog):
+        return setting(path)
+    return CallLog(path, mode=setting)
 
 
 def _store(setting: Any, root: Path, data: Path, *, in_memory: bool, data_dir_given: bool) -> Any:

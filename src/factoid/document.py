@@ -265,6 +265,8 @@ class Document(Registered, ModelCalls):
 
 _SENTENCE = re.compile(r"(?<=[.;!?])\s+(?=[\"'(\[]?[A-Z0-9])")
 _ABBREV = re.compile(r"\b(?:No|Nos|Sec|Secs|Inc|Ltd|Corp|Co|Mr|Mrs|Ms|Dr|St|U\.S|e\.g|i\.e|vs|etc|Art|Para)\.$")
+_DOT_LEADER = re.compile(r"(?:\.\s+)+\.$|\.{4,}$")
+_TABLE_VALUE = re.compile(r"[\($+\-]?\d")
 
 
 def split_sentences(text: str, offset: int = 0) -> list[tuple[int, int]]:
@@ -273,6 +275,11 @@ def split_sentences(text: str, offset: int = 0) -> list[tuple[int, int]]:
     for match in _SENTENCE.finditer(text):
         piece = text[start:match.start()]
         if _ABBREV.search(piece) or len(piece.strip()) < 25:
+            continue
+        # Never split inside a plain-text table row's dot leaders (e.g. "GEICO. . . .  280.7" or "Expense.... (56.6)").
+        if _DOT_LEADER.search(piece):
+            continue
+        if piece.endswith("..") and "\n" not in match.group(0) and _TABLE_VALUE.match(text[match.end():]):
             continue
         spans.append((offset + start, offset + match.start()))
         start = match.end()
@@ -299,6 +306,9 @@ class ProseDocument(Document):
     sentence_passages: ClassVar[bool] = False
     #: Write a situation for each chunk (contextual retrieval). Whether it is on by default is an eval result.
     situate: ClassVar[bool | Callable[..., Any]] = False
+    #: When True, ask the extractor to also emit a prior-state fact (with `valid_until` at the change date) when a
+    #: passage states a change from an earlier value to a new one (issue #44). Off by default so evals can score it.
+    extract_prior_states: ClassVar[bool] = False
     situate_prompt: ClassVar[str | Template] = builtin("situate.md.j2")
     #: Wording that says numbered sections of an earlier document are replaced, matched by code, not a model. The
     #: wording belongs to the domain, so the framework ships none: a class that wants replaced sections sets it
@@ -436,6 +446,7 @@ class ProseDocument(Document):
             guidance=self.extraction_guidance(),
             passages=chunk.passages,
             context_passages=chunk.context_passages,
+            extract_prior_states=type(self).extract_prior_states,
             **context,
         )
         raw = current().client.generate(prompt, json_mode=True, max_tokens=type(self).extract_max_tokens,
@@ -604,18 +615,25 @@ def classify_raw(raw: Raw, classes: list[type[Document]], ask: Callable[[Any, di
 
 
 _SECTION = re.compile(r"^(?:(?:section|sec\.|article|clause|§)\s*)?(\d+(?:\.\d+)*)(?:\.|\)|\s)", re.I)
+_HEADING = re.compile(r"^#{1,6}\s+(.+)$")
 
 
 def label_sections(passages: list[Passage]) -> list[Passage]:
-    """Give each passage the number of the section it falls under. A passage that starts with a section number
-    (such as "Section 3.2 TERMS OF PAYMENT" or "3.2 Payment") opens that section; the passages after it inherit
-    it until the next one."""
+    """Give each passage the number of the section it falls under, and the nearest Markdown heading in
+    `passage.attrs['heading']`. A passage that starts with a section number (such as "Section 3.2 TERMS OF PAYMENT" or
+    "3.2 Payment") opens that section; a Markdown heading (`# 2011 Season`) sets the heading for following passages."""
     current: str | None = None
+    heading: str | None = None
     for passage in passages:
         match = _SECTION.match(passage.text)
         if match and len(match.group(1)) <= 8:
             current = match.group(1).rstrip(".")
         passage.section = current
+        hmatch = _HEADING.match(passage.text)
+        if hmatch:
+            heading = hmatch.group(1).strip()
+        elif heading is not None and "heading" not in passage.attrs:
+            passage.attrs["heading"] = heading
     return passages
 
 

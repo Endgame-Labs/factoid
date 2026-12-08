@@ -378,7 +378,7 @@ def ingest(paths: tuple[Path, ...], as_class: str | None, dry_run: bool, again: 
 @cli.command()
 @click.argument("query")
 @click.option("--about", help="Only facts linked to this entity (a name or key).")
-@click.option("--as-of", help="Weight relevance by validity as of this date.")
+@click.option("--as-of", help="Weight relevance by validity as of this date (YYYY-MM-DD means end of day UTC).")
 @click.option("--top-k", default=10, show_default=True)
 @click.option("--chunks", is_flag=True, help="Search source chunks instead of facts.")
 @click.option("--json", "as_json", is_flag=True)

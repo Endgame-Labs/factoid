@@ -18,12 +18,13 @@ import random
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import httpx
+import numpy as np
 
 from .judge import Choice, Judgments, Noul, Question, Score, ScoreAnswer
 from .steps import current_step
@@ -68,9 +69,14 @@ class Provider:
 
     @property
     def base_url_env(self) -> str:
-        return f"{self.name.upper()}_BASE_URL"
+        return f"{self.name.upper().replace('-', '_')}_BASE_URL"
+
+    @property
+    def headers_env(self) -> str:
+        return f"{self.name.upper().replace('-', '_')}_HEADERS"
 
     def base_url(self) -> str:
+        load_keys()
         override = os.environ.get(self.base_url_env, "").strip()
         return override.rstrip("/") if override else self.vendor_url
 
@@ -78,6 +84,20 @@ class Provider:
         load_keys()
         value = os.environ.get(self.key_env, "").strip()
         return value or None
+
+    def extra_headers(self) -> dict[str, str]:
+        """Extra HTTP headers from `<PROVIDER>_HEADERS` (a JSON object in the environment or `.env`)."""
+        load_keys()
+        raw = os.environ.get(self.headers_env, "").strip()
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as err:
+            raise ModelError(f"{self.headers_env} must be a JSON object of header names and values: {err}") from err
+        if not isinstance(data, dict):
+            raise ModelError(f"{self.headers_env} must be a JSON object of header names and values")
+        return {str(k): str(v) for k, v in data.items()}
 
     def ready(self) -> bool:
         """A key is set, or a base URL is, for a gateway that adds credentials itself. A plan's program is
@@ -104,7 +124,23 @@ class Provider:
         key = self.api_key()
         if key:
             headers["authorization"] = f"Bearer {key}"
-        return headers
+        return _merge_headers(headers, self.extra_headers())
+
+
+def _merge_headers(base: dict[str, str], extra: Mapping[str, Any] | None) -> dict[str, str]:
+    """Merge `extra` onto `base`, matching header names case-insensitively."""
+    if not extra:
+        return dict(base)
+    out = dict(base)
+    lower = {k.lower(): k for k in out}
+    for key, value in extra.items():
+        name = str(key)
+        existing = lower.get(name.lower())
+        if existing is not None and existing != name:
+            del out[existing]
+        out[name] = str(value)
+        lower[name.lower()] = name
+    return out
 
 
 PROVIDERS: dict[str, Provider] = {
@@ -229,7 +265,10 @@ def load_keys(project: Path | None = None) -> None:
             source = KEY_SOURCES.get(name)
             lower = source is not None and source in files[:rank]
             if name not in os.environ or lower:
-                os.environ[name] = value.strip().strip("'\"")
+                cleaned = value.strip()
+                if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"'):
+                    cleaned = cleaned[1:-1]
+                os.environ[name] = cleaned
                 KEY_SOURCES[name] = path
     _keys_loaded = True
 
@@ -244,10 +283,12 @@ class Model:
     price_out: float | None = None
 
     def __init__(self, name: str, price_in: float | None = None, price_out: float | None = None, *,
-                 api_key: str | Callable[[], str] | None = None, base_url: str | None = None, **params: Any):
+                 api_key: str | Callable[[], str] | None = None, base_url: str | None = None,
+                 headers: Mapping[str, str] | Callable[[], Mapping[str, str]] | None = None, **params: Any):
         """`params` go into each request body. `api_key` (a string, or a function that returns one, called for each
-        request) and `base_url` replace the provider's key and address from the environment; they never enter a
-        request body, the call cache key, or this model's repr."""
+        request), `base_url`, and `headers` (a mapping, or a function that returns one) replace or extend the
+        provider's settings from the environment; they never enter a request body, the call cache key, or this
+        model's repr."""
         if "/" not in name:
             raise ValueError(f"model {name!r} must be named provider/model")
         object.__setattr__(self, "name", name)
@@ -256,6 +297,7 @@ class Model:
         object.__setattr__(self, "price_out", price_out)
         object.__setattr__(self, "_api_key", api_key)
         object.__setattr__(self, "_base_url", base_url.rstrip("/") if base_url else None)
+        object.__setattr__(self, "_headers", dict(headers) if isinstance(headers, Mapping) else headers)
 
     def api_key(self) -> str | None:
         """The key given in code, else the provider's key from the environment."""
@@ -270,7 +312,11 @@ class Model:
         key = self.api_key()
         if key:
             headers["authorization"] = f"Bearer {key}"
-        return headers
+        headers = _merge_headers(headers, self.provider.extra_headers())
+        given = self._headers() if callable(self._headers) else self._headers
+        if given is not None and not isinstance(given, Mapping):
+            raise ModelError(f"headers for {self.name!r} must be a mapping of header names and values")
+        return _merge_headers(headers, given)
 
     def ready(self) -> bool:
         return bool(self._api_key or self._base_url or self.provider.ready())
@@ -314,17 +360,36 @@ class Model:
 
 
 class CallLog:
-    """A SQLite cache of model calls. Identical requests replay their stored response."""
+    """A SQLite cache of model calls. Identical requests replay their stored response.
+
+    Subclass `CallLog` and override `mode_for`, `pack_response`, or `unpack_response` to customize what is kept per
+    workload or how responses are stored. Pass the subclass, an instance, a mode string, or a per-workload dict in
+    `Settings.call_log`.
+    """
 
     #: What `put` keeps: "full" (requests and responses, which replay), "metadata" (the key, model, step, and tokens,
     #: with no text, so nothing replays), or "none" (nothing).
     MODES = ("full", "metadata", "none")
 
-    def __init__(self, path: Path | None, mode: str = "full"):
-        if mode not in self.MODES:
-            raise ValueError(f"call_log must be one of {', '.join(self.MODES)}, not {mode!r}")
+    def __init__(self, path: Path | None, mode: str | Mapping[str, str] = "full"):
+        if isinstance(mode, Mapping):
+            self.workload_modes: dict[str, str] = {}
+            default = "full"
+            for workload, value in mode.items():
+                if value not in self.MODES:
+                    raise ValueError(f"call_log mode for {workload!r} must be one of {', '.join(self.MODES)}, "
+                                     f"not {value!r}")
+                if workload in ("*", "default"):
+                    default = value
+                else:
+                    self.workload_modes[str(workload)] = value
+            self.mode = default
+        else:
+            if mode not in self.MODES:
+                raise ValueError(f"call_log must be one of {', '.join(self.MODES)}, not {mode!r}")
+            self.mode = mode
+            self.workload_modes = {}
         self.path = path
-        self.mode = mode
         self._lock = threading.Lock()
         if path is None:
             self._db = sqlite3.connect(":memory:", check_same_thread=False)
@@ -334,18 +399,56 @@ class CallLog:
             self._db.execute("pragma journal_mode=wal")
         self._db.execute(
             """create table if not exists calls (
-                key text primary key, workload text, model text, request text, response text,
-                input_tokens integer, output_tokens integer, seconds real, created_at real, factoid text)"""
+                key text primary key, workload text, model text, request text, response text, response_blob blob,
+                input_tokens integer, output_tokens integer, seconds real, created_at real, factoid text, step text)"""
         )
         columns = [row[1] for row in self._db.execute("pragma table_info(calls)")]
         if "factoid" not in columns:  # caches from before 0.1.1
             self._db.execute("alter table calls add column factoid text")
         if "step" not in columns:  # caches from before 0.1.10
             self._db.execute("alter table calls add column step text")
+        if "response_blob" not in columns:  # caches from before 0.1.38
+            self._db.execute("alter table calls add column response_blob blob")
         self._db.commit()
         from .version import describe
 
         self.factoid = describe()
+
+    def mode_for(self, workload: str, model: str, step: str | None = None) -> str:
+        """What `put` keeps for this call: "full", "metadata", or "none". Override on a subclass."""
+        return self.workload_modes.get(workload, self.mode)
+
+    def pack_response(self, workload: str, response: dict[str, Any]) -> tuple[dict[str, Any], bytes | None]:
+        """Encode `response` for storage as `(json_part, optional_blob)`. By default, embedding vectors are packed as
+        little-endian float32 bytes in the blob (about 16 KB per 4096-dim vector instead of 45 KB of JSON text)."""
+        data = response.get("data") if isinstance(response, dict) else None
+        if not data or not all(isinstance(r, dict) and isinstance(r.get("embedding"), list) for r in data):
+            return response, None
+        chunks: list[bytes] = []
+        rows = []
+        for row in data:
+            vec = np.asarray(row["embedding"], dtype="<f4")
+            chunks.append(vec.tobytes())
+            rows.append({**{k: v for k, v in row.items() if k != "embedding"}, "embedding_f32_len": int(vec.size)})
+        return {**response, "data": rows}, b"".join(chunks)
+
+    def unpack_response(self, response: dict[str, Any], blob: bytes | None) -> dict[str, Any]:
+        """Decode a stored `(json_part, optional_blob)` back into the provider's response shape."""
+        if blob is None or not isinstance(response, dict):
+            return response
+        data = response.get("data")
+        if not data or not all(isinstance(r, dict) and "embedding_f32_len" in r for r in data):
+            return response
+        view = memoryview(blob)
+        pos = 0
+        rows = []
+        for row in data:
+            count = int(row["embedding_f32_len"])
+            nbytes = count * 4
+            vec = np.frombuffer(view[pos:pos + nbytes], dtype="<f4").tolist()
+            pos += nbytes
+            rows.append({**{k: v for k, v in row.items() if k != "embedding_f32_len"}, "embedding": vec})
+        return {**response, "data": rows}
 
     @staticmethod
     def key(workload: str, model: str, request: dict[str, Any]) -> str:
@@ -361,20 +464,28 @@ class CallLog:
     def get_with_version(self, key: str) -> tuple[dict[str, Any], str | None] | None:
         """The stored response, and the Factoid (version and commit) that stored it, or None before 0.1.1."""
         with self._lock:
-            row = self._db.execute("select response, factoid from calls where key = ?", (key,)).fetchone()
-        return (json.loads(row[0]), row[1]) if row and row[0] is not None else None
+            row = self._db.execute(
+                "select response, response_blob, factoid from calls where key = ?", (key,),
+            ).fetchone()
+        if not row or row[0] is None:
+            return None
+        return self.unpack_response(json.loads(row[0]), row[1]), row[2]
 
     def put(self, key: str, workload: str, model: str, request: dict[str, Any], response: dict[str, Any],
             input_tokens: int, output_tokens: int, seconds: float, step: str | None = None) -> None:
-        if self.mode == "none":
+        mode = self.mode_for(workload, model, step)
+        if mode not in self.MODES:
+            raise ValueError(f"call_log mode must be one of {', '.join(self.MODES)}, not {mode!r}")
+        if mode == "none":
             return
-        bodies = self.mode == "full"
+        bodies = mode == "full"
+        packed, blob = self.pack_response(workload, response) if bodies else (None, None)
         with self._lock:
             self._db.execute(
-                "insert or replace into calls (key, workload, model, request, response, input_tokens, output_tokens, "
-                "seconds, created_at, factoid, step) values (?,?,?,?,?,?,?,?,?,?,?)",
+                "insert or replace into calls (key, workload, model, request, response, response_blob, "
+                "input_tokens, output_tokens, seconds, created_at, factoid, step) values (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (key, workload, model, json.dumps(request) if bodies else None,
-                 json.dumps(response) if bodies else None, input_tokens, output_tokens, seconds, time.time(),
+                 json.dumps(packed) if bodies else None, blob, input_tokens, output_tokens, seconds, time.time(),
                  self.factoid, step),
             )
             self._db.commit()

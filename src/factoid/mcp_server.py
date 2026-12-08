@@ -30,7 +30,8 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": {"type": "object", "required": ["query"], "properties": {
             "query": {**_STR, "description": "What to look for, in plain words."},
             "about": {**_STR, "description": "Only facts about this entity (a name, key, or id)."},
-            "as_of": {**_STR, "description": "A date (2026-06-01) or ISO time: rank by what was true then."},
+            "as_of": {**_STR, "description": "A date (2026-06-01, end of day UTC) or ISO time: "
+                                             "rank by what was true then."},
             "top_k": {**_INT, "description": "How many facts to return, 1 to 100. Default 10."},
             "min_score": {"type": "number", "description": "Leave out facts the reranker scores below this, 0 to 1. "
                                                            "Needs a rerank model."},

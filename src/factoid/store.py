@@ -377,6 +377,23 @@ class Store:
         with self.tx() as db:
             self._write_quotes(db, fact_id, quotes)
 
+    def confirm_fact(self, fact_id: str, quotes: list[dict[str, Any]], *, document_id: str | None = None,
+                     text: str | None = None, confidence: float | None = None,
+                     other_outcomes: list[tuple[str, str]] | None = None) -> None:
+        """Add confirming quotes from a duplicate candidate to a stored fact and record a `fact.confirmed` event."""
+        with self.tx() as db:
+            self._write_quotes(db, fact_id, quotes)
+            data: dict[str, Any] = {}
+            if document_id is not None:
+                data["document_id"] = document_id
+            if text is not None:
+                data["text"] = text
+            if confidence is not None:
+                data["confidence"] = round(float(confidence), 4)
+            if other_outcomes:
+                data["other_outcomes"] = [[rel, oid] for rel, oid in other_outcomes]
+            self.event(db, "fact.confirmed", fact_id, **data)
+
     def add_mentions(self, mentions: list[dict[str, Any]]) -> None:
         """Add linked mentions to stored facts (each dict has `fact_id`, `text`, `kind`, `role`, `entity_id`,
         `method`, `confidence`, and, for a `context` mention, the `document_id` that gave it), with an `entity.linked`

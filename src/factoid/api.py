@@ -22,11 +22,9 @@ class NotFound(LookupError):
 def search(app: Any, query: str, *, about: str | None = None, as_of: str | None = None, top_k: int = 10,
            chunks: bool = False, min_score: float | None = None) -> list[dict[str, Any]]:
     """Facts that match `query`, best first. `about` limits them to one entity (a name, key, or id); `as_of` weights
-    them by how likely each was still true on that date (a bare date is midnight UTC), and includes superseded facts
-    that were true then."""
+    them by how likely each was still true on that date (a bare date is end of day UTC, 23:59:59Z), and includes
+    superseded facts that were true then."""
     entity = _entity(app, about) if about else None
-    if as_of and len(as_of) == 10:  # a bare date, such as 2026-06-01, means midnight UTC
-        as_of += "T00:00:00Z"
     top_k = max(1, min(int(top_k), 100))
     if chunks:
         return [_plain(r) for r in app.search_chunks(query, about=entity, top_k=top_k)]

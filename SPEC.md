@@ -2336,4 +2336,44 @@ All dates are 2026-11-13 unless noted.
      - **Speed.** Each call starts a new `claude -p` process and takes about 4 to 5 seconds (against well under 1 s
        for Jev), so it is slow and meant as an opt-in provider for someone with a Claude plan ingesting a few
        documents, never a default. The docs must state this clearly.
+163. Decided (Kyle, 2026-12-08, issue #39): extra HTTP request headers for header-routed gateways. `Model` accepts
+     `headers=` as a mapping or a callable returning one, and each provider reads `<PROVIDER>_HEADERS` (a JSON object
+     in the environment or `.env` files, matching `<PROVIDER>_BASE_URL`). Both merge case-insensitively with `Model`
+     taking precedence, and neither enters request bodies, `repr`, or the call cache key.
+164. Decided (Kyle, 2026-12-08, issue #66): binary float32 embedding storage and extensible `CallLog`. By default,
+     `CallLog.pack_response` stores embedding vectors as little-endian float32 bytes in a `response_blob` column (about
+     16.4 KB per 4,096-dim vector, down from about 45 KB of JSON text), while replaying older JSON-list rows unchanged.
+     `Settings.call_log` keeps accepting `"full"`, `"metadata"`, or `"none"`, and also accepts a per-workload dict
+     (such as `{"embed": "metadata"}`) or a `CallLog` subclass or instance. Developers can override `mode_for`,
+     `pack_response`, and `unpack_response` without modifying Factoid.
+165. Decided (Kyle, 2026-12-08, issues #45 and #44): `as_of` and `valid_at` query dates accept a bare `YYYY-MM-DD`
+     string as the end of that day in UTC (`23:59:59Z`) consistently across the CLI, HTTP API, MCP server, and Python
+     API (`parse_query_datetime`), while `source_datetime` stays strict (`parse_datetime`). `--as-of` remains strictly
+     point-in-time (facts dated after `as_of` get zero validity); `ProseDocument.extract_prior_states = True` is a
+     selectable option so evals can measure emitting prior states from change sentences.
+166. Decided (Kyle, 2026-12-08, issues #50 and #51): duplicate confirmation audit trail and numeric coverage check.
+     Confirming a stored fact records a `fact.confirmed` event in the store (document id, candidate text, confidence,
+     and any secondary outcomes) and returns `Confirmed` entries on `IngestResult.confirmed`. A richer restatement is
+     never merged by mutating the stored fact's text in place. When resolve picks `duplicate` and the new fact carries
+     numeric tokens not verbatim in the stored fact, `duplicate_check_question` confirms that the stored fact already
+     covers every amount, figure, date, and term before dropping the candidate (0.00 to 0.03 on distinct trades and
+     richer filings, against 0.95 to 0.99 on reformatted duplicates, on both Jev and Rune).
+167. Decided (2026-12-08, issues #64, #46, #55, #54, #37, #65, #53, #42, #43, #36, #52): pipeline and resolve fixes.
+     - **Date guard (#64):** `_resolve_outcomes`'s plain loop and `_apply_changes_as` never let a fact dated earlier
+       than a stored fact supersede, end, or correct it.
+     - **Dot-leader tables (#46):** `split_sentences` never breaks inside spaced or solid dot leaders, keeping
+       plain-text table rows with their labels.
+     - **Long candidates and split repairs (#55, #54):** candidates between `Fact.max_length` (600) and
+       `Fact.hard_max_length` (4,000) route directly to `repair(split=True)` when repair is enabled. Split-repair
+       prompts forbid opening later parts with back-references (`"Of those..."`); failed split parts get one near-miss
+       retry (deduplicated against kept siblings) and still-failing parts are recorded in `rejected`.
+     - **Rune resolve batching, item identity, and past events (#37, #65, #53, #42, #43):** Rune's resolve batch is
+       capped at 4 (`MODEL_RESOLVE["fireworks/rune"]["batch"] = 4`), because 8-candidate batches caused both missed
+       errata (#53: supersedes 0.094 -> 0.791) and context-dependent false duplicates (#50: 0.968 -> 0.662).
+       `contradiction_check_questions` adds `same_item` (bar 0.55), and `resolve_verify` adds `resolve_verify_same_item`
+       (bar 0.6), dropping table-row and different-activity false positives while keeping real contradictions and
+       supersessions. `RESOLVE_ANSWERS["corrects"]` requires an explicit correction (#43). Ongoing-state facts
+       (`expires == "estimated"`) check `resolve_verify_question` before superseding an `expires == "never"` past event
+       (#42). `stance` stays out of v1; argued prose, Markdown heading propagation (#36), and table column-header
+       caution (#52) are handled in `label_sections` and `extract.md.j2`.
 

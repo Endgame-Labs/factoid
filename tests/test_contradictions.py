@@ -306,8 +306,8 @@ def test_settling_over_http(make_app, fake):
         server.shutdown()
 
 
-def _rune(fake, part: float = 0.1, occasion: float = 0.9):
-    """Make Rune the decision model, with the contradiction check answering `part` and `occasion`."""
+def _rune(fake, part: float = 0.1, occasion: float = 0.9, same_item: float = 0.9):
+    """Make Rune the decision model, with the contradiction check answering `part`, `occasion`, and `same_item`."""
     fake.models["choose"] = type("M", (), {"name": "fireworks/rune"})()
     inner = fake.noul
 
@@ -316,6 +316,8 @@ def _rune(fake, part: float = 0.1, occasion: float = 0.9):
             return part
         if "same event, occasion" in question.instructions:
             return occasion
+        if "same single specific item" in question.instructions:
+            return same_item
         return inner(question, state)
 
     fake.noul = noul
@@ -325,10 +327,10 @@ def test_rune_flags_a_contradiction_its_check_confirms(make_app, fake):
     _, one, three = _contradicting(make_app, fake, _rune)
     assert {Fact.get(one.id).status, Fact.get(three.id).status} == {"contradicted"}
     checked = [qs for _, qs in fake.asked if "part" in qs]
-    assert len(checked) == 1 and set(checked[0]) == {"same_occasion", "shared", "differ", "part"}
+    assert len(checked) == 1 and set(checked[0]) == {"same_occasion", "shared", "differ", "same_item", "part"}
 
 
-@pytest.mark.parametrize("answers", [{"part": 0.9}, {"occasion": 0.2}])
+@pytest.mark.parametrize("answers", [{"part": 0.9}, {"occasion": 0.2}, {"same_item": 0.1}])
 def test_rune_drops_a_contradiction_its_check_does_not_confirm(make_app, fake, answers):
     app, one, three = _contradicting(make_app, fake, lambda f: _rune(f, **answers))
     assert {Fact.get(one.id).status, Fact.get(three.id).status} == {"current"}

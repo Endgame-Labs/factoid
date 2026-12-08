@@ -40,9 +40,11 @@ class Settings:
     concurrency: ClassVar[int] = 8
     #: Reuse stored responses for identical model requests.
     replay: ClassVar[bool] = True
-    #: What `.factoid/calls.db` keeps of each model call: "full" (requests and responses, so identical calls replay),
-    #: "metadata" (model, step, and tokens, with no document text; nothing replays), or "none".
-    call_log: ClassVar[str] = "full"
+    #: What `.factoid/calls.db` keeps of each model call: "full" (requests and responses, so identical calls replay,
+    #: with embedding vectors packed as binary float32), "metadata" (model, step, and tokens, with no document text;
+    #: nothing replays), "none", a per-workload dict (such as `{"embed": "metadata"}`), or a `CallLog` subclass or
+    #: instance.
+    call_log: ClassVar[Any] = "full"
     #: Keep each document's text in the store. False keeps no document, chunk, revision, or quote text: offsets, a
     #: hash of each quote, vectors, facts, and entities stay, and `Document.fetch_text` can supply the text on a read.
     #: A change applies to documents saved after it.

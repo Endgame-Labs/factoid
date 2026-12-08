@@ -7,9 +7,12 @@ as an ISO-8601 UTC string with microseconds.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 
-__all__ = ["DateError", "format_datetime", "now", "parse_datetime"]
+__all__ = ["DateError", "format_datetime", "now", "parse_datetime", "parse_query_datetime"]
+
+_BARE_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class DateError(ValueError):
@@ -44,6 +47,13 @@ def parse_datetime(value: object) -> datetime:
             raise DateError(f"{value!r} has no timezone offset or Z")
         return parsed.astimezone(UTC)
     raise DateError(f"{value!r} is not a date")
+
+
+def parse_query_datetime(value: object) -> datetime:
+    """Like `parse_datetime`, and also accepts a bare `YYYY-MM-DD` date as the end of that day in UTC (23:59:59Z)."""
+    if isinstance(value, str) and _BARE_DATE.match(value.strip()):
+        return parse_datetime(f"{value.strip()}T23:59:59Z")
+    return parse_datetime(value)
 
 
 def format_datetime(value: datetime) -> str:

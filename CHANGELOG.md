@@ -4,6 +4,26 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 
 ## Unreleased
 
+- **Extra HTTP request headers (#39).** `Model(..., headers=...)` accepts a mapping or callable, and each provider
+  reads `<PROVIDER>_HEADERS` (a JSON object in the environment or `.env`), so header-routed gateways work without a
+  local proxy.
+- **Compact, extensible `CallLog` (#66).** Embedding responses are stored as binary float32 blobs (about 16.4 KB per
+  4,096-dim vector instead of 45 KB of JSON text), with old JSON rows still replaying. `Settings.call_log` now also
+  accepts a per-workload dict (such as `{"embed": "metadata"}`) or a `CallLog` subclass overriding `mode_for`,
+  `pack_response`, or `unpack_response`.
+- **Bare dates in `--as-of` and `valid_at` (#45, #44).** `YYYY-MM-DD` is accepted as end of day UTC (`23:59:59Z`)
+  across CLI, HTTP, MCP, and Python queries, while `source_datetime` stays strict. `ProseDocument.extract_prior_states`
+  adds a selectable option to emit prior states from change sentences for historical `--as-of` evals.
+- **Duplicate audit events and coverage check (#50, #51).** Duplicate confirmations write a `fact.confirmed` event and
+  appear on `IngestResult.confirmed`. When a candidate judged `duplicate` introduces numeric tokens not in the stored
+  fact, `duplicate_check_question` confirms the stored fact covers them before dropping the candidate.
+- **Resolve, validation, repair, and table-splitting fixes (#64, #46, #55, #54, #37, #65, #53, #42, #43, #36, #52).**
+  Older facts never supersede, end, or correct newer ones (#64). Plain-text dot-leader tables stay intact in
+  `split_sentences` (#46). Candidates over `max_length` (up to `hard_max_length`) route to split repair (#55), and
+  failed split parts get one retry and are logged in `rejected` (#54). Rune resolves in batches of 4 (#53) and checks
+  item identity on contradictions (#37) and supersessions (#65). Ongoing states verify before superseding `expires:
+  never` past events (#42), `corrects` requires an explicit correction (#43), Markdown headings propagate into
+  extraction (#36), and extraction avoids inferring actions from table column headers (#52).
 - **Claude on your plan, and local embeddings.** `claude-code/<model>` runs decisions and generation through Claude
   Code's `claude -p` on the plan it is signed in on, with no API key. Decisions ask for a stated probability per option.
   Each call starts `claude -p` and takes about 4 to 5 seconds, so it is slow and meant for small ingests.
