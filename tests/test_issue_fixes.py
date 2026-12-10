@@ -603,3 +603,24 @@ def test_repair_and_repair_together_keep_more_than_six_split_sentences(make_app,
         batched = Fact.repair_together([f1, f2], [res, res])
     assert len(batched[0]) == 11
     assert len(batched[1]) == 8
+
+
+# -- #63: calibrated per-model floors and targets for openai/gpt-6-luna -------------------------------------
+
+
+def test_openai_gpt_6_luna_has_calibrated_floors_and_targets():
+    from factoid.fact_evals import DecisionFloors
+
+    floors, targets = DecisionFloors().floors_for("openai/gpt-6-luna")
+    assert floors["grounded"] == 0.45
+    assert floors["attribution"] == 0.05
+    assert floors["self_contained"] == 0.02
+    assert floors["atomic"] == 0.05
+    assert floors["useful"] == 0.10
+    assert targets["self_contained"] == 0.15
+
+    # Project overrides still win over per-model defaults.
+    custom_floors, custom_targets = DecisionFloors(atomic=0.3, targets={"self_contained": 0.4}).floors_for(
+        "openai/gpt-6-luna")
+    assert custom_floors["atomic"] == 0.3
+    assert custom_targets["self_contained"] == 0.4

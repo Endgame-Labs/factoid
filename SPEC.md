@@ -2394,4 +2394,34 @@ All dates are 2026-11-13 unless noted.
        `nearest_text` on the index instead of calling `client.embed`.
      - **Export (`factoid.exports.Turbopuffer`):** when `embed` is set, `wants_vectors` is `False`, rows omit `"vector"`,
        and the upsert schema includes `"embed": self.embed` on `"text"`.
+169. Decided (Kyle, 2026-12-10, issues #44, #53, and #63): paid model evaluations and calibrated per-model floors for
+     `openai/gpt-6-luna`.
+     - **OpenAI `gpt-6-luna` per-model floors (#63):** analyzing 50k+ cached fact evals across `legal`, `mediasum`, and
+       `nba` showed `openai/gpt-6-luna` outputs sharper bimodal probabilities than Jev and drops 30% of valid legal
+       facts at Jev's `atomic = 0.25` and sends 75% of MediaSum facts to repair at `self_contained` target `0.50`.
+       Added `MODEL_FLOORS["openai/gpt-6-luna"]` (`grounded=0.45`, `attribution=0.05`, `self_contained=0.02`,
+       `atomic=0.05`, `useful=0.10`, `distinct=0.20`) and `MODEL_TARGETS["openai/gpt-6-luna"]` (`self_contained=0.15`),
+       leaving `MODEL_LINK` (`0.60`) and `MODEL_TRAIT` (`0.50`) at defaults where sweeps showed cleaner precision.
+       Measured impact on OpenAI-only: `mediasum` `heldout` (15 docs) cut fresh runtime 3.1x (`18m50s` to `6m06s`),
+       cut rejections 76% (`165` to `40`), and raised `facts@256` from `0.733` to `0.933` (`facts@512` `0.800` to
+       `0.933`, `facts@2048` `0.867` to `0.933`); `cuad` (10 contracts) cut rejections 42% (`690` to `398`), raised
+       coverage `0.783` to `0.891`, recall `0.652` to `0.761`, F1 `0.674` to `0.729`, and AUPR `0.840` to `0.888`;
+       `demo` rose `0.4` to `0.6`; `diligence` (`15/15`), `grounded_cases` (`0.875`), and `linking` (`0.857`) held.
+     - **Rune re-run post-`0ef176e` (#63):** `amendments` `as_of` rose `0.75` to `1.0` (`supersede_recall 0.5`),
+       `amendments_fresh` `supersede_recall` rose `0.5` to `1.0` (`as_of 0.818`), `amendments_heldout` `as_of 1.0`
+       (`supersede_recall 0.5`), `amendments_sec` `supersede_recall 0.75` (`as_of 0.909`), `diligence 15/15`,
+       `demo 0.8`, `mediasum` `heldout` (15 docs) `15/15 (1.0)` at every budget `256` to `16,384`, and `nba`
+       `playoffs` `9/11` (3,806 facts, 31 contradicted).
+     - **`ProseDocument.extract_prior_states` stays opt-in (#44):** on a 6-article single-document historical-QA repro,
+       `extract_prior_states = True` lifted `--as-of` top-1 accuracy from `1/6` to `6/6`. Across multi-document legal
+       suites, it helped `amendments_fresh` (`supersede 0.75` to `1.0`, `as_of 0.727` to `0.818`) and
+       `amendments_heldout` (`qa@2000 0.833` to `1.0`), held `demo` (`0.8`) and `diligence` (`15/15`), but regressed
+       `amendments` (`supersede 1.0` to `0.5`, `as_of 1.0` to `0.75`) and `amendments_sec` (`as_of 1.0` to `0.818`,
+       `qa@8000 1.0` to `0.909`) when prior states extracted from amendments competed with already-stored base clauses.
+       Keeping `False` by default and `True` as an opt-in for changelog/news corpora is confirmed.
+     - **`sale` vs. `partial sale` (#53):** tested the exact repro pair on Jev (`unrelated=0.63`, `contradicts=0.23`),
+       Rune (`unrelated=0.682`, `contradicts=0.009`), and OpenAI (`unrelated=0.40`, `contradicts=0.20`). All three
+       treat "partial sale" as a refinement of "sale" (`part` = `0.53`, `0.85`, `0.69`), confirming this is House
+       disclosure domain terminology rather than a general contradiction bug; the real errata bug in #53 was fixed in
+       `0ef176e`.
 

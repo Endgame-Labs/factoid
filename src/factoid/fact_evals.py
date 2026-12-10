@@ -88,12 +88,24 @@ DEFAULT_TARGETS: dict[str, float] = {"self_contained": 0.5}
 #: were set on. Each entry replaces the defaults for that model, except where a project sets its own value. Rune's
 #: were matched to Jev's pass rates on the same 1,450 fact eval requests from the example apps (2026-11-17): Rune
 #: ranks facts much like Jev, but scores "atomic" lower and "self_contained" higher. Its atomic floor was set again
-#: where its decisions agree best with Jev's on Jev's own requests (decision 158).
+#: where its decisions agree best with Jev's on Jev's own requests (decision 158). OpenAI `gpt-6-luna`'s were matched
+#: to Jev's pass rates across 50k+ cached legal, MediaSum, and NBA fact evals (2026-12-10, issue #63): it produces
+#: sharper bimodal probabilities and scores `atomic`, `useful`, `attribution`, and `self_contained` lower than Jev,
+#: while keeping `grounded` at 0.45 preserves `grounded_cases` accuracy.
 MODEL_FLOORS: dict[str, dict[str, float]] = {
     "fireworks/rune": {"grounded": 0.25, "self_contained": 0.05, "atomic": 0.03, "useful": 0.25, "distinct": 0.05},
+    "openai/gpt-6-luna": {
+        "grounded": 0.45,
+        "attribution": 0.05,
+        "self_contained": 0.02,
+        "atomic": 0.05,
+        "useful": 0.10,
+        "distinct": 0.20,
+    },
 }
 MODEL_TARGETS: dict[str, dict[str, float]] = {
     "fireworks/rune": {"self_contained": 0.95},
+    "openai/gpt-6-luna": {"self_contained": 0.15},
 }
 
 QUESTIONS: dict[str, Noul] = {
