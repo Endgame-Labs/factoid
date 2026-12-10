@@ -4,6 +4,8 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 
 ## Unreleased
 
+- **Load many facts by id.** `app.load_facts(ids)` returns the stored facts with those ids, in their order, in three
+  queries for up to 500 facts, where `load_fact` for each makes three per fact. An id with no fact is left out.
 - **Fewer round trips on a remote Postgres.** Opening the Postgres store sends its setup in one round trip instead of
   28, and the Postgres index's first use in one instead of 8. `search_facts`, `list_facts`, `entity_facts`,
   `unlinked_facts`, and `related_entities` load their facts in three queries, not three per fact. A `PostgresIndex` with

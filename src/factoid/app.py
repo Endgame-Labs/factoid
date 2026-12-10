@@ -288,7 +288,7 @@ class Factoid:
         if not again and self.store.has_document(item.id, item.content_hash, stored_name(type(item)),
                                                  item.metadata):
             current = self.store.fact_ids(document_id=item.id, status="current")
-            facts = self._load_facts(current)
+            facts = self.load_facts(current)
             return IngestResult(item, facts, [], 0, unchanged=True)
         # Documents can ingest in parallel threads, so rejects and duplicates are kept by document.
         before = len(self.rejected)
@@ -1074,12 +1074,12 @@ class Factoid:
 
     @activates
     def load_fact(self, fact_id: str) -> Fact | None:
-        return next(iter(self._load_facts([fact_id])), None)
+        return next(iter(self.load_facts([fact_id])), None)
 
     @activates
-    def _load_facts(self, ids: Iterable[str]) -> list[Fact]:
-        """The stored facts with these ids, in their order, read in three queries for up to 500 of them. An id with
-        no fact is left out."""
+    def load_facts(self, ids: Iterable[str]) -> list[Fact]:
+        """The stored facts with these ids, in their order, read in three queries for up to 500 of them, where
+        `load_fact` for each would make three per fact. An id with no fact is left out."""
         ids = list(ids)
         rows = {r["id"]: r for r in self.store.fact_rows(list(dict.fromkeys(ids)))}
         quotes: dict[str, list[Quote]] = {i: [] for i in rows}
@@ -1222,7 +1222,7 @@ class Factoid:
 
     def _reindex(self, fact_ids: list[str]) -> None:
         """Index facts again after their entity links changed, so search filters by entity stay right."""
-        for fact in self._load_facts(fact_ids):
+        for fact in self.load_facts(fact_ids):
             self._index_fact(fact)
 
     @activates
@@ -1292,7 +1292,7 @@ class Factoid:
         """Search stored facts for a new entity's names, and confirm each hit with the decision model."""
         ids = self.index.bm25(self.ns("facts"), entity.name, limit)
         linked = set(self.store.linked_fact_ids(entity.id))
-        facts = [f for f in self._load_facts(i for i in ids if i not in linked)
+        facts = [f for f in self.load_facts(i for i in ids if i not in linked)
                  if f.status not in ("retracted", "corrected", "replaced")]
         if not facts:
             return 0
@@ -1388,7 +1388,7 @@ class Factoid:
         fused = self.index.hybrid(self.ns("facts"), query, vector, pool, filters or None)
         moment = parse_query_datetime(as_of) if as_of is not None else now()
         hits: list[SearchHit] = []
-        loaded = {f.id: f for f in self._load_facts(fact_id for fact_id, _ in fused)}
+        loaded = {f.id: f for f in self.load_facts(fact_id for fact_id, _ in fused)}
         for fact_id, score in fused:
             fact = loaded.get(fact_id)
             if fact is None:
@@ -1423,7 +1423,7 @@ class Factoid:
             for hit in hits:
                 hit.contradiction_ids = [r["other_id"] if r["fact_id"] == hit.fact.id else r["fact_id"]
                                          for r in relations if hit.fact.id in (r["fact_id"], r["other_id"])]
-            others = {f.id: f for f in self._load_facts(i for hit in hits for i in hit.contradiction_ids[:limit])}
+            others = {f.id: f for f in self.load_facts(i for hit in hits for i in hit.contradiction_ids[:limit])}
             for hit in hits:
                 hit.contradictions = [others[i] for i in hit.contradiction_ids[:limit] if i in others]
         return hits
@@ -1450,7 +1450,7 @@ class Factoid:
                      role: str | None = None, include_retired: bool = False) -> list[Fact]:
         ids = self.store.fact_ids_about(entity.id, role=role, include_retired=include_retired,
                                         since=_since(since) if since else None)
-        facts = self._load_facts(ids)
+        facts = self.load_facts(ids)
         if traits:
             keys = {t if isinstance(t, str) else t.key() for t in traits}
             facts = [f for f in facts if keys & set(f.trait_names)]
@@ -1462,7 +1462,7 @@ class Factoid:
         by_other: dict[str, set[str]] = {}
         for row in rows:
             by_other.setdefault(row["other"], set()).add(row["fact_id"])
-        loaded = {f.id: f for f in self._load_facts({i for fact_ids in by_other.values() for i in fact_ids})}
+        loaded = {f.id: f for f in self.load_facts({i for fact_ids in by_other.values() for i in fact_ids})}
         out = []
         for other_id, fact_ids in by_other.items():
             other = self.load_entity(other_id)
@@ -1479,7 +1479,7 @@ class Factoid:
     @activates
     def unlinked_facts(self, since: str | None = None) -> list[Fact]:
         ids = self.store.unlinked_fact_ids(_since(since) if since else None)
-        return self._load_facts(ids)
+        return self.load_facts(ids)
 
     @activates
     def list_facts(self, *, fact_class: type[Fact] | None = None, document_id: str | None = None,
@@ -1489,7 +1489,7 @@ class Factoid:
             names = [stored_name(k) for k in self.fact_classes if issubclass(k, fact_class)] or \
                 [stored_name(fact_class)]
         ids = self.store.fact_ids(document_id=document_id, status=status, classes=names)
-        return self._load_facts(ids)
+        return self.load_facts(ids)
 
     # -- contradictions -------------------------------------------------------------------------------------
 
@@ -1584,7 +1584,7 @@ class Factoid:
         entities per entity class."""
         counts = self.store.counts()
         standing = [*self.store.fact_ids(status="current"), *self.store.fact_ids(status="contradicted")]
-        stale = sum(1 for f in self._load_facts(standing) if f.valid_at() < 0.5)
+        stale = sum(1 for f in self.load_facts(standing) if f.valid_at() < 0.5)
         out = {
             **{k: counts[k] for k in ("documents", "documents_by_class", "facts", "facts_by_class",
                                       "entities_by_class", "facts_with_no_trait", "unlinked_mentions", "entities",

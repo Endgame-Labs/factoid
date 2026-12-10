@@ -2388,3 +2388,8 @@ All dates are 2026-11-13 unless noted.
      `PostgresIndex` with the store's URL and schema shares the store's connection and lock, so a search waits for a
      write transaction in another thread, as the store's own reads do. Behind a proxy adding 18 ms each way, an open
      fell from about 1.24 seconds to 0.17, and a 36-hit search from 5.8 seconds to 0.28.
+169. Proposed (Dustin Larimer, 2026-12-10), a public method for Kyle to take or leave: `Factoid.load_facts(ids)` returns
+     the stored facts with those ids, in their order, leaving out an id with no fact. It is the loader decision 168's
+     reads use, so an app that keeps fact ids loads many in three queries, where `load_fact` for each makes three per
+     fact. No public method did this: `list_facts` filters by class, document, and status, not by id. Not in the HTTP or
+     MCP API.

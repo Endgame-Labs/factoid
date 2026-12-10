@@ -69,8 +69,11 @@ def test_reads_load_any_number_of_facts_in_the_same_queries(make_app, fake, monk
         for name in ("query", "one"):
             read = getattr(app.store, name)
             monkeypatch.setattr(app.store, name, lambda *args, read=read: sent.append(args[0]) or read(*args))
-        assert len(app.list_facts()) == n
+        ids = [f.id for f in app.list_facts()]
+        assert len(ids) == n
         listed = len(sent)
         assert len(app.search_facts("shipped part order", top_k=36)) == min(n, 36)
-        queries.append((listed, len(sent) - listed))
+        searched = len(sent)
+        assert [f.id for f in app.load_facts(["fact_none", *reversed(ids)])] == ids[::-1]
+        queries.append((listed, searched - listed, len(sent) - searched))
     assert queries[0] == queries[1]
