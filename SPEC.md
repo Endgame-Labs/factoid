@@ -1186,8 +1186,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   immediate`. An eval or `--data-dir` run uses a SQLite file in its own folder. `PostgresIndex` (pgvector cosine and
   full text search) passes the index contract but is opt-in until an eval compares its ranking with BM25. Proposed
   (decision 168): with the store's URL and schema, it uses the store's connections while the store is open, and opens
-  none of its own. Proposed (decision 170): writes take turns on one connection per process, and reads run side by side
-  on up to four more.
+  none of its own. Proposed (decision 170): a store's reads run on its own connection while it is free, and on up to
+  four more while it is busy, so reads overlap instead of taking turns.
   `tests/test_store_contract.py` and `tests/test_index_contract.py` run each backend; Postgres runs when
   `FACTOID_TEST_POSTGRES_URL` is set.
 - **No document text** (decision 147, issue #22): `keep_document_text = False` keeps no document, chunk, revision, or
@@ -2398,16 +2398,18 @@ All dates are 2026-11-13 unless noted.
      MCP API.
 170. Proposed (Dustin Larimer, 2026-12-10): Postgres reads run side by side. The store kept one connection per process,
      and every read and write took turns on it under one lock, though a Postgres read takes no lock. At about 36 ms a
-     round trip, five searches made at once finished one after another, and every other load queued behind them. Now
-     writes keep that connection, its lock, and the advisory lock, so they apply in the same order as before. Reads run
-     on up to four more connections, opened as they are needed, and a read when all four are busy waits for one to come
-     free, so a process holds at most five connections and many processes still fit in a hosted database's
-     `max_connections`. Four is a constant, not a setting. A read inside a write transaction runs on the write
-     connection, so it sees what the transaction wrote. A `PostgresIndex` that shares the store writes on its write
-     connection and reads on its read connections, and once set up it reads with no lock, so a search waits neither for
-     another search nor for a write. `close` waits for the write and the reads under way, then closes every connection.
-     A read connection the server dropped, as in a restart, fails the read that finds it so, and the next read opens it
-     again. The write connection still does not reconnect (decision 148). The read connections are a queue of four slots
-     in `postgres.py`, so Factoid needs no pool library. Behind a proxy adding 18 ms each way, ten searches made at once
-     took 0.83 seconds for the slowest and 0.55 for the median, where they took 2.80 and 2.39, and one search alone took
-     0.28 either way.
+     round trip, five searches made at once finished one after another, and every other load queued behind them. Writes
+     keep that connection, its lock, and the advisory lock, so they apply in the same order as before. A read uses that
+     connection too while no other thread holds it, and inside a write transaction, so it sees what the transaction
+     wrote. One thread alone therefore makes the same connections and round trips as before. While another thread holds
+     it, a read uses one of up to four more connections, opened as they are needed, and waits while all four are busy. A
+     store holds at most five connections, and one more while an export runs. Four is a constant, not a setting. This
+     replaces decision 168's rule that a search through a shared `PostgresIndex` takes the store's lock and so waits for
+     a write in another thread: once set up, the index reads on whichever of the store's connections is free. `close`
+     waits for the write and the reads under way, then closes every connection, and a read after it raises. When a read
+     finds its connection dropped, as after a server restart, that read fails and the store closes its idle read
+     connections too, so the next read opens a new one. The write connection still does not reconnect (decision 148), so
+     after a restart writes keep failing, as before. The read connections are a queue of four slots in `postgres.py`, so
+     Factoid needs no pool library. Behind a proxy adding 18 ms each way, opening the store and reading once took 0.16
+     seconds and one search about 0.29, as before, and ten searches made at once took 0.62 seconds for the slowest and
+     0.43 for the median, where they took 2.87 and 2.45.
