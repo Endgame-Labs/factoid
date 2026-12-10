@@ -621,3 +621,19 @@ def test_postgres_store_closes_after_a_write_on_another_thread_ends(tmp_path):
         assert closed.is_set()
     finally:
         _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_index_shares_the_next_app_store_when_the_first_closed_before_a_search(monkeypatch, tmp_path):
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    trips = _traced(monkeypatch, tmp_path / "trace")
+    first = _postgres_app(schema, tmp_path)
+    first.store.close()
+    second = _postgres_app(schema, tmp_path, first.settings)
+    try:
+        assert second.index.bm25("facts", "Vega", 3) == []
+        assert trips()[0] == 2  # one for each app's store, and none for the index
+    finally:
+        second.store.close()
+        second.index.close()
+        _drop(schema)

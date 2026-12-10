@@ -236,14 +236,23 @@ class PostgresIndex(Index):
     def _share(self, store: Any) -> None:
         """Use the store's connection and lock from first use on, when it is the same database and schema, until the
         store is closed."""
-        if isinstance(store, PostgresStore) and self._conn is None and self._store is None and \
-                (store.url, store.schema) == (self.url or os.environ.get(self.env, ""), self.schema):
-            self._store, self._lock = store, store._lock
+        if not isinstance(store, PostgresStore) or \
+                (store.url, store.schema) != (self.url or os.environ.get(self.env, ""), self.schema):
+            return
+        with self._lock:
+            self._forget_closed_store()
+            if self._conn is None and self._store is None:
+                self._store, self._lock = store, store._lock
+
+    def _forget_closed_store(self) -> None:
+        """Every app built from one settings class shares its index, so the store it shares may be another app's,
+        and closed."""
+        if self._store is not None and self._store._conn.closed:
+            self._conn = self._store = None
 
     def _db(self) -> Any:
         with self._lock:
-            if self._store is not None and self._store._conn.closed:  # another app's store, closed: connect alone
-                self._conn = self._store = None
+            self._forget_closed_store()
             if self._conn is None:
                 import psycopg
                 from psycopg.rows import dict_row
