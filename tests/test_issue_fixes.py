@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from factoid import Fact, ProseDocument
+from factoid import Entity, Fact, ProseDocument
 from factoid.dates import DateError, parse_datetime, parse_query_datetime
 from factoid.document import split_sentences
 
@@ -527,3 +527,79 @@ def test_markdown_headings_attach_to_passages_and_extract_prompt(make_app, fake)
 
     app.ingest_text(doc.text, uri="history.md")
     assert any("Section heading: 2011 Season" in p for p in fake.prompts)
+
+
+# -- #68: sentence passages keep abbreviations, semicolon lists, and separate Key: value lines --------------
+
+
+def test_sentence_passages_keeps_abbreviations_semicolons_and_key_value_lines():
+    class Record(ProseDocument):
+        sentence_passages = True
+
+    text = (
+        "Incident ID: -27025\n"
+        "Date: 2023-04-19\n"
+        "Operator: Shell Offshore Inc.\n"
+        "Rig: T.O. DEEPWATER PROTEUS\n"
+        "Categories: Major Collision; Development Production; Production\n"
+        "District investigation: Y\n\n"
+        "- Equipment failure\n"
+        "- Equipment failure"
+    )
+    passages = Record(text).segment()
+    assert [p.text for p in passages] == [
+        "Incident ID: -27025",
+        "Date: 2023-04-19",
+        "Operator: Shell Offshore Inc.",
+        "Rig: T.O. DEEPWATER PROTEUS",
+        "Categories: Major Collision; Development Production; Production",
+        "District investigation: Y",
+        "- Equipment failure",
+        "- Equipment failure",
+    ]
+    assert passages[-2].start != passages[-1].start
+
+
+def test_split_sentences_does_not_split_on_semicolon_or_initialism():
+    text = "The rig T.O. DEEPWATER THALASSA reported categories: Development Production; Human Error. Normal end."
+    spans = split_sentences(text)
+    assert [text[s:e] for s, e in spans] == [
+        "The rig T.O. DEEPWATER THALASSA reported categories: Development Production; Human Error.",
+        "Normal end.",
+    ]
+
+
+def test_entities_named_includes_alias_matches_alongside_exact_name(make_app, fake):
+    app = make_app(documents=[], entities=[], facts=[])
+    e1 = Entity("T.O.", kind="Rig", aliases=["T.O. DEEPWATER INVICTUS"])
+    e2 = Entity("T.O. DEEPWATER PROTEUS", kind="Rig", aliases=["T.O."])
+    app.save_entity(e1, {})
+    app.save_entity(e2, {})
+    found = [r["id"] for r in app.store.entities_named("T.O.")]
+    assert found == [e1.id, e2.id]
+
+
+# -- #69: repair and repair_together keep all sentences of a split past 6 -----------------------------------
+
+
+def test_repair_and_repair_together_keep_more_than_six_split_sentences(make_app, fake):
+    app = make_app(documents=[], entities=[], facts=[])
+    eleven = [f"BSEE incident -27025 field {i} was value {i}." for i in range(1, 12)]
+
+    # Single repair path: Fact.repair returns all 11 sentences.
+    fake.generator = lambda prompt: json.dumps({"facts": eleven})
+    with app.active():
+        fact = Fact("A compound fact with eleven claims.")
+        from factoid.fact_evals import EvalResult
+        parts = fact.repair(EvalResult(passed=False, failed=["decision_floors.atomic"]))
+    assert len(parts) == 11
+    assert parts[-1] == eleven[-1]
+
+    # Batched repair_together path: returns all 11 sentences for each item.
+    fake.generator = lambda prompt: json.dumps({"R1": {"facts": eleven}, "R2": {"facts": eleven[:8]}})
+    with app.active():
+        f1, f2 = Fact("Compound one."), Fact("Compound two.")
+        res = EvalResult(passed=False, failed=["decision_floors.atomic"])
+        batched = Fact.repair_together([f1, f2], [res, res])
+    assert len(batched[0]) == 11
+    assert len(batched[1]) == 8
