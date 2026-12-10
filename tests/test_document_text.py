@@ -48,8 +48,8 @@ def _stored_texts(app) -> list[str]:
         out += [r[0] for r in app.index.db.execute("select text from rows where ns = 'chunks'")]
         out += [r[0] for r in app.index.db.execute("select text from fts where ns = 'chunks'")]
     else:  # PostgresIndex, under FACTOID_TEST_SEARCH=postgres
-        out += [r[0] for r in app.index._db().execute("select text from index_rows where ns = %s",
-                                                      (app.ns("chunks"),)).fetchall()]
+        out += [r["text"] for r in app.index._db().execute("select text from index_rows where ns = %s",
+                                                          (app.ns("chunks"),)).fetchall()]
     return out
 
 

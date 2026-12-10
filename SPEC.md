@@ -1184,7 +1184,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   advisory lock for the schema, so writes apply one at a time across processes and event numbers follow commit order.
   An export holds a lock of its own while it runs, and its cursor only moves forward. SQLite writes begin with `begin
   immediate`. An eval or `--data-dir` run uses a SQLite file in its own folder. `PostgresIndex` (pgvector cosine and
-  full text search) passes the index contract but is opt-in until an eval compares its ranking with BM25.
+  full text search) passes the index contract but is opt-in until an eval compares its ranking with BM25. With the
+  store's URL and schema, it uses the store's connection and lock, so a process opens one connection (decision 168).
   `tests/test_store_contract.py` and `tests/test_index_contract.py` run each backend; Postgres runs when
   `FACTOID_TEST_POSTGRES_URL` is set.
 - **No document text** (decision 147, issue #22): `keep_document_text = False` keeps no document, chunk, revision, or
@@ -2376,4 +2377,14 @@ All dates are 2026-11-13 unless noted.
        (`expires == "estimated"`) check `resolve_verify_question` before superseding an `expires == "never"` past event
        (#42). `stance` stays out of v1; argued prose, Markdown heading propagation (#36), and table column-header
        caution (#52) are handled in `label_sections` and `extract.md.j2`.
-
+168. Proposed (Dustin Larimer, 2026-12-10): on a remote Postgres, an open, a search, and a load make a few round trips,
+     not one per row. At about 36 ms a round trip, opening the store sent 28 setup statements one at a time, the index's
+     first use sent 8 more on a second connection, and each read loaded every fact with three queries, so a 36-hit
+     search took about 6 seconds. The store's setup and the index's are each one query string, which Postgres runs as
+     one transaction under the same advisory lock. `search_facts`, `list_facts`, `entity_facts`, `unlinked_facts`,
+     `related_entities`, `claim`, and `stats` load their facts through the store's batch reads, three queries for up to
+     500 facts, and `load_fact` builds a fact the same way. A search reads its hits' contradictions with `relations_of`,
+     two queries. `related_facts`, `contradictions`, and resolve still load one fact at a time, since they stop early. A
+     `PostgresIndex` with the store's URL and schema shares the store's connection and lock, so a search waits for a
+     write transaction in another thread, as the store's own reads do. Behind a proxy adding 18 ms each way, an open
+     fell from about 1.24 seconds to 0.17, and a 36-hit search from 5.8 seconds to 0.28.

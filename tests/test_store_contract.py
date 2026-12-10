@@ -557,3 +557,28 @@ def test_postgres_store_and_index_each_set_up_in_one_round_trip(monkeypatch, tmp
         store.close()
         index.close()
         _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_index_on_the_store_database_and_schema_uses_the_store_connection(monkeypatch, tmp_path):
+    from factoid import Factoid, Settings
+    from factoid.postgres import PostgresIndex
+    from factoid.stores import Postgres
+
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+
+    class Project(Settings):
+        store = Postgres(PG_URL, schema=schema)
+        search = PostgresIndex(PG_URL, schema=schema)
+        call_log = "none"
+
+    trips = _traced(monkeypatch, tmp_path / "trace")
+    app = Factoid(Project, root=tmp_path, documents=[], entities=[], facts=[])
+    try:
+        app.index.upsert("facts", [{"id": "f1", "text": "Vega pays Orion", "vector": [1.0, 0.0]}])
+        assert app.index.bm25("facts", "Vega", 3) == app.index.nearest("facts", [1.0, 0.0], 3) == ["f1"]
+        assert app.index.vectors("facts", ["f1"]) == {"f1": [1.0, 0.0]}
+        assert trips()[0] == 1
+    finally:
+        app.store.close()
+        _drop(schema)

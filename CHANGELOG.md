@@ -4,6 +4,11 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 
 ## Unreleased
 
+- **Fewer round trips on a remote Postgres.** Opening the Postgres store sends its setup in one round trip instead of
+  28, and the Postgres index's first use in one instead of 8. `search_facts`, `list_facts`, `entity_facts`,
+  `unlinked_facts`, and `related_entities` load their facts in three queries, not three per fact. A `PostgresIndex` with
+  the store's URL and schema uses the store's connection instead of opening a second one. Behind a proxy adding 18 ms
+  each way, an open fell from about 1.24 seconds to 0.17, and a 36-hit search from 5.8 seconds to 0.28.
 - **Extra HTTP request headers (#39).** `Model(..., headers=...)` accepts a mapping or callable, and each provider
   reads `<PROVIDER>_HEADERS` (a JSON object in the environment or `.env`), so header-routed gateways work without a
   local proxy.
