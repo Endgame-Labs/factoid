@@ -147,14 +147,10 @@ class PostgresStore(Store):
         self._conn = psycopg.connect(url, autocommit=True, row_factory=dict_row,
                                      application_name="factoid")
         self.db = _Db(self._conn)
-        with self._conn.transaction():
-            # Two processes creating the same tables at once would collide, so they take turns.
-            self._conn.execute("select pg_advisory_xact_lock(%s)", (self._write_key,))
-            self._conn.execute(f'create schema if not exists "{schema}"')
-            self._conn.execute(f'set search_path to "{schema}"')
-            for statement in SCHEMA.split(";"):
-                if statement.strip():
-                    self._conn.execute(statement)
+        # One round trip: a query string of many statements runs as one transaction, so two processes creating the
+        # same tables at once take turns under the lock.
+        self._conn.execute(f'select pg_advisory_xact_lock({self._write_key}); create schema if not exists "{schema}"; '
+                           f'set search_path to "{schema}"; {SCHEMA}')
 
     def close(self) -> None:
         self._conn.close()
@@ -241,14 +237,9 @@ class PostgresIndex(Index):
 
                 conn = psycopg.connect(self.url or os.environ.get(self.env, ""), autocommit=True,
                                        application_name="factoid")
-                with conn.transaction():
-                    conn.execute("select pg_advisory_xact_lock(%s)", (_key("write", self.schema),))
-                    conn.execute("create extension if not exists vector")
-                    conn.execute(f'create schema if not exists "{self.schema}"')
-                    conn.execute(f'set search_path to "{self.schema}", public')
-                    for statement in _INDEX_SCHEMA.split(";"):
-                        if statement.strip():
-                            conn.execute(statement)
+                conn.execute(f'select pg_advisory_xact_lock({_key("write", self.schema)}); '
+                             f'create extension if not exists vector; create schema if not exists "{self.schema}"; '
+                             f'set search_path to "{self.schema}", public; {_INDEX_SCHEMA}')
                 self._conn = conn
             return self._conn
 

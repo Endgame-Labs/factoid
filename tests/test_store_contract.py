@@ -515,3 +515,45 @@ def test_export_runs_take_turns(opener):
         order.append("second in")
     t.join()
     assert order == ["first in", "first out", "second in"]
+
+
+def _traced(monkeypatch: pytest.MonkeyPatch, path: Path) -> Callable[[], tuple[int, int]]:
+    """Trace every psycopg connection made from here on. The function returned gives how many connections were made
+    and how many round trips they made, each ended by the server's ReadyForQuery."""
+    import psycopg
+    from psycopg import pq
+
+    connect, made = psycopg.connect, []
+
+    def traced(*args: Any, **kwargs: Any) -> Any:
+        conn = connect(*args, **kwargs)
+        log = open(path, "a")  # noqa: SIM115 - libpq writes to it until the count
+        conn.pgconn.trace(log.fileno())
+        conn.pgconn.set_trace_flags(pq.Trace.SUPPRESS_TIMESTAMPS)
+        made.append((conn, log))
+        return conn
+
+    def count() -> tuple[int, int]:
+        for conn, log in made:
+            conn.pgconn.untrace()
+            log.close()
+        return len(made), path.read_text().count("\tReadyForQuery")
+
+    monkeypatch.setattr(psycopg, "connect", traced)
+    return count
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_store_and_index_each_set_up_in_one_round_trip(monkeypatch, tmp_path):
+    from factoid.postgres import PostgresIndex, PostgresStore
+
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    trips = _traced(monkeypatch, tmp_path / "trace")
+    store, index = PostgresStore(PG_URL, schema=schema), PostgresIndex(PG_URL, schema=schema)
+    try:
+        index.delete("facts", ["f1"])  # the index connects on first use: its setup, then the delete
+        assert trips() == (2, 3)
+    finally:
+        store.close()
+        index.close()
+        _drop(schema)
