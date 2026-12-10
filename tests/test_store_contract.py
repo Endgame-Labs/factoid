@@ -287,6 +287,16 @@ def test_contradictions_settle(store):
     assert _types(store, "b").count("fact.settled") == 2
 
 
+
+def test_relations_of_reads_either_side_once_in_the_order_made(store):
+    store.relate("a", "b", "contradicts")
+    store.relate("d", "e", "contradicts")
+    store.relate("c", "a", "supersedes")
+    store.relate("b", "c", "ends")
+    assert [(r["fact_id"], r["other_id"], r["relation"]) for r in store.relations_of(["b", "a"])] == \
+        [("a", "b", "contradicts"), ("c", "a", "supersedes"), ("b", "c", "ends")]
+    assert store.relations_of([]) == []
+
 def test_fact_queries(store):
     _doc(store, "doc_1", title="Supply")
     _doc(store, "doc_2", title="Lease")
