@@ -1584,7 +1584,8 @@ class Factoid:
         entities per entity class."""
         counts = self.store.counts()
         standing = [*self.store.fact_ids(status="current"), *self.store.fact_ids(status="contradicted")]
-        stale = sum(1 for f in self.load_facts(standing) if f.valid_at() < 0.5)
+        stale = sum(1 for start in range(0, len(standing), 500)  # 500 at a time, so memory stays bounded
+                    for f in self.load_facts(standing[start:start + 500]) if f.valid_at() < 0.5)
         out = {
             **{k: counts[k] for k in ("documents", "documents_by_class", "facts", "facts_by_class",
                                       "entities_by_class", "facts_with_no_trait", "unlinked_mentions", "entities",
