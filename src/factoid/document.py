@@ -263,14 +263,51 @@ class Document(Registered, ModelCalls):
         return doc, rows, chunk_rows
 
 
-_SENTENCE = re.compile(r"(?<=[.;!?])\s+(?=[\"'(\[]?[A-Z0-9])")
-_ABBREV = re.compile(r"\b(?:No|Nos|Sec|Secs|Inc|Ltd|Corp|Co|Mr|Mrs|Ms|Dr|St|U\.S|e\.g|i\.e|vs|etc|Art|Para)\.$")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[\"'(\[]?[A-Z0-9])")
+_ABBREV = re.compile(
+    r"(?:\b(?:No|Nos|Sec|Secs|Inc|Ltd|Corp|Co|Mr|Mrs|Ms|Dr|St|U\.S|e\.g|i\.e|vs|etc|Art|Para)\."
+    r"|(?:^|[\s(\[\"'/])(?:[A-Z]\.){2,})$"
+)
 _DOT_LEADER = re.compile(r"(?:\.\s+)+\.$|\.{4,}$")
 _TABLE_VALUE = re.compile(r"[\($+\-]?\d")
+_KV_LINE = re.compile(r"^[ \t]*[A-Za-z][A-Za-z0-9 /()_#-]{0,60}:(?:\s|$)")
+_BULLET_LINE = re.compile(r"^[ \t]*(?:[-*•]|\d+[.)])\s+\S")
 
 
-def split_sentences(text: str, offset: int = 0) -> list[tuple[int, int]]:
-    """Sentence spans in `text`, as (start, end) offsets plus `offset`."""
+def _split_record_lines(text: str, offset: int) -> list[tuple[int, int]]:
+    """Split a paragraph of `Key: value` or bullet lines into one span per item, keeping wrapped continuations."""
+    if "\n" not in text:
+        return [(offset, offset + len(text.rstrip()))]
+    lines: list[tuple[int, int, str]] = []
+    pos = 0
+    for raw in text.splitlines(keepends=True):
+        stripped = raw.rstrip("\r\n")
+        if stripped.strip():
+            lead = len(stripped) - len(stripped.lstrip())
+            lines.append((pos + lead, pos + len(stripped.rstrip()), stripped))
+        pos += len(raw)
+    if len(lines) < 2:
+        return [(offset, offset + len(text.rstrip()))]
+    kv_count = sum(1 for _, _, line in lines if _KV_LINE.match(line))
+    bullet_count = sum(1 for _, _, line in lines if _BULLET_LINE.match(line))
+    if kv_count < 2 and bullet_count < 2:
+        return [(offset, offset + len(text.rstrip()))]
+    blocks: list[tuple[int, int]] = []
+    cur_start, cur_end = lines[0][0], lines[0][1]
+    for start, end, line in lines[1:]:
+        is_new = (kv_count >= 2 and bool(_KV_LINE.match(line))) or (
+            bullet_count >= 2 and bool(_BULLET_LINE.match(line))
+        )
+        if is_new:
+            blocks.append((offset + cur_start, offset + cur_end))
+            cur_start, cur_end = start, end
+        else:
+            cur_end = end
+    blocks.append((offset + cur_start, offset + cur_end))
+    return blocks
+
+
+def _split_prose_sentences(text: str, offset: int = 0) -> list[tuple[int, int]]:
     spans, start = [], 0
     for match in _SENTENCE.finditer(text):
         piece = text[start:match.start()]
@@ -285,6 +322,14 @@ def split_sentences(text: str, offset: int = 0) -> list[tuple[int, int]]:
         start = match.end()
     if text[start:].strip():
         spans.append((offset + start, offset + len(text.rstrip())))
+    return spans
+
+
+def split_sentences(text: str, offset: int = 0) -> list[tuple[int, int]]:
+    """Sentence spans in `text`, as (start, end) offsets plus `offset`."""
+    spans: list[tuple[int, int]] = []
+    for block_start, block_end in _split_record_lines(text, offset):
+        spans.extend(_split_prose_sentences(text[block_start - offset:block_end - offset], block_start))
     return spans
 
 

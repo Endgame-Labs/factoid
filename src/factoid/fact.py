@@ -421,7 +421,7 @@ class Fact(Registered, ModelCalls):
         if not isinstance(data, dict):
             return []
         texts = data.get("facts") if isinstance(data.get("facts"), list) else [data.get("text")]
-        return [t for t in texts if isinstance(t, str) and t.strip()][:6]
+        return [t for t in texts if isinstance(t, str) and t.strip()]
 
     @classmethod
     def repair_together(cls, facts: list[Fact], results: list[EvalResult]) -> list[list[str] | None]:
@@ -449,7 +449,7 @@ class Fact(Registered, ModelCalls):
         for item in items:
             entry = data.get(item["key"]) if isinstance(data, dict) else None
             texts = entry.get("facts") if isinstance(entry, dict) else None
-            out.append([t for t in texts if isinstance(t, str) and t.strip()][:6] if isinstance(texts, list) else None)
+            out.append([t for t in texts if isinstance(t, str) and t.strip()] if isinstance(texts, list) else None)
         return out
 
     @classmethod

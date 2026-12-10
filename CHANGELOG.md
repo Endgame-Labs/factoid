@@ -11,6 +11,14 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   `unlinked_facts`, and `related_entities` load their facts in three queries, not three per fact. A `PostgresIndex` with
   the store's URL and schema uses the store's connection instead of opening a second one. Behind a proxy adding 18 ms
   each way, an open fell from about 1.24 seconds to 0.17, and a 36-hit search from 5.8 seconds to 0.28.
+
+## 0.1.38 (2026-12-10)
+
+- **Sentence passages and repair split fixes (#68, #69).** `split_sentences` no longer splits on semicolons or after
+  all-caps dotted initialisms such as `T.O.`, and splits `Key: value` and bullet blocks on line boundaries while
+  keeping wrapped prose and dot-leader tables intact (#68). `Store.entities_named` now returns alias matches alongside
+  exact-name matches so ambiguous short names go to disambiguation (#68). `Fact.repair` and `Fact.repair_together` no
+  longer silently drop split sentences past six (#69).
 - **Extra HTTP request headers (#39).** `Model(..., headers=...)` accepts a mapping or callable, and each provider
   reads `<PROVIDER>_HEADERS` (a JSON object in the environment or `.env`), so header-routed gateways work without a
   local proxy.
