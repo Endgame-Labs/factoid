@@ -1416,11 +1416,13 @@ class Factoid:
         hits = hits[:top_k]
         if contradictions is not False:
             limit = int(contradictions)
-            relations = [r for r in self.store.relations_of([hit.fact.id for hit in hits])
-                         if r["relation"] == "contradicts"]
+            batch = getattr(self.store, "relations_of", None)  # a store that does not subclass Store may lack it
+            relations = batch([hit.fact.id for hit in hits]) if batch else None
             for hit in hits:
+                mine = self.store.relations(hit.fact.id) if relations is None else \
+                    [r for r in relations if hit.fact.id in (r["fact_id"], r["other_id"])]
                 hit.contradiction_ids = [r["other_id"] if r["fact_id"] == hit.fact.id else r["fact_id"]
-                                         for r in relations if hit.fact.id in (r["fact_id"], r["other_id"])]
+                                         for r in mine if r["relation"] == "contradicts"]
             others = {f.id: f for f in self.load_facts(i for hit in hits for i in hit.contradiction_ids[:limit])}
             for hit in hits:
                 hit.contradictions = [others[i] for i in hit.contradiction_ids[:limit] if i in others]

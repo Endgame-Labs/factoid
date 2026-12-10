@@ -98,3 +98,25 @@ def test_stats_holds_at_most_500_facts_at_a_time(make_app, fake, monkeypatch):
     monkeypatch.setattr(app.store, "fact_rows", lambda ids: loaded.append(len(ids)) or fact_rows(ids))
     assert app.stats()["facts_past_expected_validity"] == 0
     assert sum(loaded) == 501 and max(loaded) <= 500
+
+
+def test_search_reads_contradictions_from_a_store_with_no_relations_of(make_app, fake):
+    app, result = _app(make_app, fake)
+    cap, assign = result.facts
+
+    class OlderStore:
+        """A store that does not subclass Store, written before relations_of."""
+
+        def __init__(self, inner):
+            self.inner = inner
+
+        def __getattr__(self, name):
+            if name == "relations_of":
+                raise AttributeError(name)
+            return getattr(self.inner, name)
+
+    app.store.relate(cap.id, assign.id, "contradicts")
+    app.store = OlderStore(app.store)
+    hits = {h.fact.id: h for h in app.search_facts("capped assign", freshness="any")}
+    assert hits[cap.id].contradiction_ids == [assign.id] and hits[assign.id].contradiction_ids == [cap.id]
+    assert [f.id for f in hits[cap.id].contradictions] == [assign.id]
