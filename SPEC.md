@@ -1184,8 +1184,9 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   advisory lock for the schema, so writes apply one at a time across processes and event numbers follow commit order.
   An export holds a lock of its own while it runs, and its cursor only moves forward. SQLite writes begin with `begin
   immediate`. An eval or `--data-dir` run uses a SQLite file in its own folder. `PostgresIndex` (pgvector cosine and
-  full text search) passes the index contract but is opt-in until an eval compares its ranking with BM25. With the
-  store's URL and schema, it uses the store's connection and lock, so a process opens one connection (decision 168).
+  full text search) passes the index contract but is opt-in until an eval compares its ranking with BM25. Proposed
+  (decision 168): with the store's URL and schema, it uses the store's connection and lock while the store is open, so
+  a process opens one connection.
   `tests/test_store_contract.py` and `tests/test_index_contract.py` run each backend; Postgres runs when
   `FACTOID_TEST_POSTGRES_URL` is set.
 - **No document text** (decision 147, issue #22): `keep_document_text = False` keeps no document, chunk, revision, or
@@ -2386,8 +2387,9 @@ All dates are 2026-11-13 unless noted.
      500 facts, and `load_fact` builds a fact the same way. A search reads its hits' contradictions with `relations_of`,
      two queries. `related_facts`, `contradictions`, and resolve still load one fact at a time, since they stop early. A
      `PostgresIndex` with the store's URL and schema shares the store's connection and lock, so a search waits for a
-     write transaction in another thread, as the store's own reads do. Behind a proxy adding 18 ms each way, an open
-     fell from about 1.24 seconds to 0.17, and a 36-hit search from 5.8 seconds to 0.28.
+     write transaction in another thread, as the store's own reads do. Every app built from one settings class shares
+     its index, so when the store it shares is closed, the index opens a connection of its own. Behind a proxy adding
+     18 ms each way, an open fell from about 1.24 seconds to 0.17, and a 36-hit search from 5.8 seconds to 0.28.
 169. Proposed (Dustin Larimer, 2026-12-10), a public method for Kyle to take or leave: `Factoid.load_facts(ids)` returns
      the stored facts with those ids, in their order, leaving out an id with no fact. It is the loader decision 168's
      reads use, so an app that keeps fact ids loads many in three queries, where `load_fact` for each makes three per
