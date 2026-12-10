@@ -138,7 +138,7 @@ class Factoid:
                                   timeout=settings.model_timeout, attempts=settings.model_attempts,
                                   deadline=settings.model_deadline)
         self.index: Index = settings.search or LocalIndex(None if in_memory else data / "index.db")
-        self.index._share(self.store)
+        getattr(self.index, "_share", lambda store: None)(self.store)  # a backend need not subclass Index
         self.document_classes = list(documents) if documents is not None else list(Document.registered())
         self.entity_classes = list(entities) if entities is not None else list(Entity.registered())
         fact_classes = list(facts) if facts is not None else list(Fact.registered())
