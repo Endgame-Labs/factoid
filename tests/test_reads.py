@@ -90,7 +90,7 @@ def test_reads_load_any_number_of_facts_in_the_same_queries(make_app, fake, monk
 
 
 def test_stats_holds_at_most_500_facts_at_a_time(make_app, fake, monkeypatch):
-    app = make_app()
+    app = make_app(documents=[], entities=[], facts=[])
     for i in range(501):
         app.store.save_fact({"id": f"f{i}", "class": "Fact", "text": f"Vega shipped part {i}.", "document_id": "d",
                              "extracted_at": "2025-03-01T00:00:00.000000Z"}, [], [])
