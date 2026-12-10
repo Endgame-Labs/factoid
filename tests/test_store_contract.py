@@ -602,3 +602,22 @@ def test_postgres_index_shared_by_two_apps_keeps_working_when_the_first_store_cl
         second.store.close()
         second.index.close()
         _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_store_closes_after_a_write_on_another_thread_ends(tmp_path):
+    from factoid.postgres import PostgresStore
+
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    store = PostgresStore(PG_URL, schema=schema)
+    closed = threading.Event()
+    closer = threading.Thread(target=lambda: (store.close(), closed.set()))
+    try:
+        with store.tx() as db:
+            closer.start()
+            closed.wait(0.3)  # long enough for a close that does not wait
+            db.execute("select 1")
+        closer.join()
+        assert closed.is_set()
+    finally:
+        _drop(schema)
