@@ -559,21 +559,26 @@ def test_postgres_store_and_index_each_set_up_in_one_round_trip(monkeypatch, tmp
         _drop(schema)
 
 
-@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
-def test_postgres_index_on_the_store_database_and_schema_uses_the_store_connection(monkeypatch, tmp_path):
+def _postgres_app(schema: str, root: Path, settings: Any = None) -> Any:
+    """An app whose settings name a Postgres store and index in one schema. Apps built from the same settings share
+    its index, as apps from one `settings.py` do."""
     from factoid import Factoid, Settings
     from factoid.postgres import PostgresIndex
     from factoid.stores import Postgres
-
-    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
 
     class Project(Settings):
         store = Postgres(PG_URL, schema=schema)
         search = PostgresIndex(PG_URL, schema=schema)
         call_log = "none"
 
+    return Factoid(settings or Project, root=root, documents=[], entities=[], facts=[])
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_index_on_the_store_database_and_schema_uses_the_store_connection(monkeypatch, tmp_path):
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
     trips = _traced(monkeypatch, tmp_path / "trace")
-    app = Factoid(Project, root=tmp_path, documents=[], entities=[], facts=[])
+    app = _postgres_app(schema, tmp_path)
     try:
         app.index.upsert("facts", [{"id": "f1", "text": "Vega pays Orion", "vector": [1.0, 0.0]}])
         assert app.index.bm25("facts", "Vega", 3) == app.index.nearest("facts", [1.0, 0.0], 3) == ["f1"]
@@ -581,4 +586,19 @@ def test_postgres_index_on_the_store_database_and_schema_uses_the_store_connecti
         assert trips()[0] == 1
     finally:
         app.store.close()
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_index_shared_by_two_apps_keeps_working_when_the_first_store_closes(tmp_path):
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    first = _postgres_app(schema, tmp_path)
+    second = _postgres_app(schema, tmp_path, first.settings)
+    try:
+        first.index.upsert("facts", [{"id": "f1", "text": "Vega pays Orion", "vector": [1.0, 0.0]}])
+        first.store.close()
+        assert second.index.bm25("facts", "Vega", 3) == ["f1"]
+    finally:
+        second.store.close()
+        second.index.close()
         _drop(schema)

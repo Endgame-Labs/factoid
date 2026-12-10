@@ -153,7 +153,8 @@ class PostgresStore(Store):
                            f'set search_path to "{schema}"; {SCHEMA}')
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
 
     @contextmanager
     def tx(self) -> Iterator[Any]:
@@ -233,13 +234,16 @@ class PostgresIndex(Index):
         return f"PostgresIndex(schema={self.schema!r})"
 
     def _share(self, store: Any) -> None:
-        """Use the store's connection and lock from first use on, when it is the same database and schema."""
+        """Use the store's connection and lock from first use on, when it is the same database and schema, until the
+        store is closed."""
         if isinstance(store, PostgresStore) and self._conn is None and self._store is None and \
                 (store.url, store.schema) == (self.url or os.environ.get(self.env, ""), self.schema):
             self._store, self._lock = store, store._lock
 
     def _db(self) -> Any:
         with self._lock:
+            if self._store is not None and self._store._conn.closed:  # another app's store, closed: connect alone
+                self._conn = self._store = None
             if self._conn is None:
                 import psycopg
                 from psycopg.rows import dict_row
