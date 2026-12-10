@@ -533,6 +533,12 @@ class Store:
         return self.query("select * from relations where fact_id = ? or other_id = ? order by rowid",
                           (fact_id, fact_id))
 
+    def relations_of(self, fact_ids: list[str]) -> list[Any]:
+        """The relations of these facts, on either side, in the order they were made."""
+        rows = {r["_n"]: r for side in ("fact_id", "other_id")
+                for r in self._in(f"select *, rowid as _n from relations where {side} in ({{ids}})", fact_ids)}
+        return [rows[n] for n in sorted(rows)]
+
     def contradiction_relations(self) -> list[Any]:
         """Every `contradicts` relation, newest first."""
         return self.query("select * from relations where relation = 'contradicts' order by at desc, rowid desc")

@@ -57,3 +57,20 @@ def test_events_read_on_from_a_cursor_over_http_and_mcp(make_app, fake):
         server.shutdown()
     replies = _session(Server(app, out=io.StringIO()), _call(1, "read_events", after=0, limit=2))
     assert [e["seq"] for e in _data(replies[1])] == [e["seq"] for e in first[:2]]
+
+
+def test_reads_load_any_number_of_facts_in_the_same_queries(make_app, fake, monkeypatch):
+    queries, sent = [], []
+    for n in (1, 50):
+        app = build(make_app, fake)
+        app.ingest_text("\n\n".join(f"Vega shipped part {i} of the order to Orion." for i in range(n)),
+                        document_type=Contract, metadata={"signed_at": "2025-03-01T00:00:00Z"})
+        sent.clear()
+        for name in ("query", "one"):
+            read = getattr(app.store, name)
+            monkeypatch.setattr(app.store, name, lambda *args, read=read: sent.append(args[0]) or read(*args))
+        assert len(app.list_facts()) == n
+        listed = len(sent)
+        assert len(app.search_facts("shipped part order", top_k=36)) == min(n, 36)
+        queries.append((listed, len(sent) - listed))
+    assert queries[0] == queries[1]

@@ -285,7 +285,7 @@ class Factoid:
         if not again and self.store.has_document(item.id, item.content_hash, stored_name(type(item)),
                                                  item.metadata):
             current = self.store.fact_ids(document_id=item.id, status="current")
-            facts = [f for f in (self.load_fact(i) for i in current) if f is not None]
+            facts = self._load_facts(current)
             return IngestResult(item, facts, [], 0, unchanged=True)
         # Documents can ingest in parallel threads, so rejects and duplicates are kept by document.
         before = len(self.rejected)
@@ -1071,25 +1071,36 @@ class Factoid:
 
     @activates
     def load_fact(self, fact_id: str) -> Fact | None:
-        row = self.store.fact_row(fact_id)
-        if row is None:
-            return None
-        klass = self.fact_class(row["class"])
-        fact = klass.__new__(klass)
-        Fact.__init__(
-            fact, row["text"], id=row["id"], document_id=row["document_id"], chunk_id=row["chunk_id"],
-            status=row["status"], traits=json.loads(row["traits"]), trait_scores=json.loads(row["trait_scores"]),
-            valid_from=_parse(row["valid_from"]), expires=row["expires"], valid_until=_parse(row["valid_until"]),
-            lifetime=json.loads(row["lifetime"]) if row["lifetime"] else None,
-            source_datetime=_parse(row["source_datetime"]), extracted_at=_parse(row["extracted_at"]),
-            scores=json.loads(row["scores"]),
-            quotes=[Quote(r["document_id"], r["passage_n"], r["start"], r["end"], r["text"] or None, r["speaker"],
-                          r["said_at"], r["section"], json.loads(r["attrs"]) if r["attrs"] else {}, r["text_hash"])
-                    for r in self.store.quotes(fact_id)],
-            mentions=[Mention(r["text"], r["kind"], r["role"], r["entity_id"], r["method"], r["confidence"],
-                              document_id=r["document_id"]) for r in self.store.mentions(fact_id)],
-        )
-        return fact
+        return next(iter(self._load_facts([fact_id])), None)
+
+    @activates
+    def _load_facts(self, ids: Iterable[str]) -> list[Fact]:
+        """The stored facts with these ids, in their order, read in three queries for up to 500 of them. An id with
+        no fact is left out."""
+        ids = list(ids)
+        rows = {r["id"]: r for r in self.store.fact_rows(list(dict.fromkeys(ids)))}
+        quotes: dict[str, list[Quote]] = {i: [] for i in rows}
+        mentions: dict[str, list[Mention]] = {i: [] for i in rows}
+        for r in sorted(self.store.quotes_of(list(rows)), key=lambda r: r["passage_n"]):  # then in the order saved
+            quotes[r["fact_id"]].append(Quote(
+                r["document_id"], r["passage_n"], r["start"], r["end"], r["text"] or None, r["speaker"], r["said_at"],
+                r["section"], json.loads(r["attrs"]) if r["attrs"] else {}, r["text_hash"]))
+        for r in self.store.mentions_of(list(rows)):
+            mentions[r["fact_id"]].append(Mention(r["text"], r["kind"], r["role"], r["entity_id"], r["method"],
+                                                  r["confidence"], document_id=r["document_id"]))
+        facts = {}
+        for id_, row in rows.items():
+            klass = self.fact_class(row["class"])
+            fact = facts[id_] = klass.__new__(klass)
+            Fact.__init__(
+                fact, row["text"], id=row["id"], document_id=row["document_id"], chunk_id=row["chunk_id"],
+                status=row["status"], traits=json.loads(row["traits"]), trait_scores=json.loads(row["trait_scores"]),
+                valid_from=_parse(row["valid_from"]), expires=row["expires"], valid_until=_parse(row["valid_until"]),
+                lifetime=json.loads(row["lifetime"]) if row["lifetime"] else None,
+                source_datetime=_parse(row["source_datetime"]), extracted_at=_parse(row["extracted_at"]),
+                scores=json.loads(row["scores"]), quotes=quotes[id_], mentions=mentions[id_],
+            )
+        return [facts[i] for i in ids if i in facts]
 
     def fill_quotes(self, facts: Fact | Iterable[Fact]) -> None:
         """Fill in the text of quotes the store keeps none for, from each document class's `fetch_text`. A document's
@@ -1208,9 +1219,8 @@ class Factoid:
 
     def _reindex(self, fact_ids: list[str]) -> None:
         """Index facts again after their entity links changed, so search filters by entity stay right."""
-        for fact in (self.load_fact(i) for i in fact_ids):
-            if fact is not None:
-                self._index_fact(fact)
+        for fact in self._load_facts(fact_ids):
+            self._index_fact(fact)
 
     @activates
     def load_entity(self, entity_id: str) -> Entity | None:
@@ -1279,8 +1289,8 @@ class Factoid:
         """Search stored facts for a new entity's names, and confirm each hit with the decision model."""
         ids = self.index.bm25(self.ns("facts"), entity.name, limit)
         linked = set(self.store.linked_fact_ids(entity.id))
-        facts = [f for f in (self.load_fact(i) for i in ids if i not in linked) if f is not None
-                 and f.status not in ("retracted", "corrected", "replaced")]
+        facts = [f for f in self._load_facts(i for i in ids if i not in linked)
+                 if f.status not in ("retracted", "corrected", "replaced")]
         if not facts:
             return 0
         keys = [f"F{i + 1}" for i in range(len(facts))]
@@ -1375,8 +1385,9 @@ class Factoid:
         fused = self.index.hybrid(self.ns("facts"), query, vector, pool, filters or None)
         moment = parse_query_datetime(as_of) if as_of is not None else now()
         hits: list[SearchHit] = []
+        loaded = {f.id: f for f in self._load_facts(fact_id for fact_id, _ in fused)}
         for fact_id, score in fused:
-            fact = self.load_fact(fact_id)
+            fact = loaded.get(fact_id)
             if fact is None:
                 continue
             # with as_of, a superseded or ended fact still counts if it was valid then
@@ -1404,11 +1415,14 @@ class Factoid:
         hits = hits[:top_k]
         if contradictions is not False:
             limit = int(contradictions)
+            relations = [r for r in self.store.relations_of([hit.fact.id for hit in hits])
+                         if r["relation"] == "contradicts"]
             for hit in hits:
-                others = [r["other_id"] if r["fact_id"] == hit.fact.id else r["fact_id"]
-                          for r in self.store.relations(hit.fact.id) if r["relation"] == "contradicts"]
-                hit.contradiction_ids = others
-                hit.contradictions = [f for f in (self.load_fact(i) for i in others[:limit]) if f is not None]
+                hit.contradiction_ids = [r["other_id"] if r["fact_id"] == hit.fact.id else r["fact_id"]
+                                         for r in relations if hit.fact.id in (r["fact_id"], r["other_id"])]
+            others = {f.id: f for f in self._load_facts(i for hit in hits for i in hit.contradiction_ids[:limit])}
+            for hit in hits:
+                hit.contradictions = [others[i] for i in hit.contradiction_ids[:limit] if i in others]
         return hits
 
     @activates
@@ -1433,7 +1447,7 @@ class Factoid:
                      role: str | None = None, include_retired: bool = False) -> list[Fact]:
         ids = self.store.fact_ids_about(entity.id, role=role, include_retired=include_retired,
                                         since=_since(since) if since else None)
-        facts = [f for f in (self.load_fact(i) for i in ids) if f is not None]
+        facts = self._load_facts(ids)
         if traits:
             keys = {t if isinstance(t, str) else t.key() for t in traits}
             facts = [f for f in facts if keys & set(f.trait_names)]
@@ -1445,12 +1459,13 @@ class Factoid:
         by_other: dict[str, set[str]] = {}
         for row in rows:
             by_other.setdefault(row["other"], set()).add(row["fact_id"])
+        loaded = {f.id: f for f in self._load_facts({i for fact_ids in by_other.values() for i in fact_ids})}
         out = []
         for other_id, fact_ids in by_other.items():
             other = self.load_entity(other_id)
             if other is None:
                 continue
-            facts = [f for f in (self.load_fact(i) for i in fact_ids) if f is not None]
+            facts = [loaded[i] for i in fact_ids if i in loaded]
             relation = [f for f in facts if _durable(f)]
             weight = sum(f.valid_at() for f in facts)
             out.append({"entity": other, "co_mentions": len(facts), "relation_facts": relation,
@@ -1461,7 +1476,7 @@ class Factoid:
     @activates
     def unlinked_facts(self, since: str | None = None) -> list[Fact]:
         ids = self.store.unlinked_fact_ids(_since(since) if since else None)
-        return [f for f in (self.load_fact(i) for i in ids) if f is not None]
+        return self._load_facts(ids)
 
     @activates
     def list_facts(self, *, fact_class: type[Fact] | None = None, document_id: str | None = None,
@@ -1471,7 +1486,7 @@ class Factoid:
             names = [stored_name(k) for k in self.fact_classes if issubclass(k, fact_class)] or \
                 [stored_name(fact_class)]
         ids = self.store.fact_ids(document_id=document_id, status=status, classes=names)
-        return [f for f in (self.load_fact(i) for i in ids) if f is not None]
+        return self._load_facts(ids)
 
     # -- contradictions -------------------------------------------------------------------------------------
 
@@ -1566,7 +1581,7 @@ class Factoid:
         entities per entity class."""
         counts = self.store.counts()
         standing = [*self.store.fact_ids(status="current"), *self.store.fact_ids(status="contradicted")]
-        stale = sum(1 for i in standing if (f := self.load_fact(i)) is not None and f.valid_at() < 0.5)
+        stale = sum(1 for f in self._load_facts(standing) if f.valid_at() < 0.5)
         out = {
             **{k: counts[k] for k in ("documents", "documents_by_class", "facts", "facts_by_class",
                                       "entities_by_class", "facts_with_no_trait", "unlinked_mentions", "entities",
