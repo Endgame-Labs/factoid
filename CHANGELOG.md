@@ -4,6 +4,10 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 
 ## Unreleased
 
+- **Postgres reads run side by side.** A Postgres store reads on up to four connections besides the one it writes on,
+  so reads in one process no longer take turns, and a search no longer waits for a write in another thread. Behind a
+  proxy adding 18 ms each way, ten searches made at once took 0.83 seconds for the slowest, where they took 2.80. A
+  read connection the server dropped is opened again for the next read.
 - **Load many facts by id.** `app.load_facts(ids)` returns the stored facts with those ids, in their order, in three
   queries for up to 500 facts, where `load_fact` for each makes three per fact. An id with no fact is left out.
 - **Fewer round trips on a remote Postgres.** Opening the Postgres store sends its setup in one round trip instead of

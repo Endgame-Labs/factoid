@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import queue
 import re
 import threading
 from collections.abc import Iterable, Iterator
@@ -100,6 +101,10 @@ create table if not exists export_cursors (
 
 _SCHEMA_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
+# The most connections a store reads on, besides the one it writes on, so a process stays well inside a hosted
+# database's `max_connections`.
+_READERS = 4
+
 
 def _sql(sql: str) -> str:
     """`?` placeholders to psycopg's `%s`. The framework's SQL has no `?` inside string literals."""
@@ -128,15 +133,10 @@ class _Db:
 
 
 class PostgresStore(Store):
-    """The store in a Postgres schema. One connection per process, shared by its threads under a lock."""
+    """The store in a Postgres schema. Writes take turns on one connection per process, under a lock. Reads run side
+    by side on up to `_READERS` more, opened as they are needed. A read when all are busy waits for one to come free."""
 
     def __init__(self, url: str = "", *, schema: str = "factoid"):
-        try:
-            import psycopg
-            from psycopg.rows import dict_row
-        except ImportError as err:
-            raise RuntimeError("the Postgres store needs psycopg: install factoid[postgres], or add psycopg[binary] "
-                               "to the project's dependencies") from err
         if not _SCHEMA_NAME.fullmatch(schema):
             raise ValueError(f"schema must be a lowercase name of letters, digits, and _; got {schema!r}")
         self.path = None
@@ -144,31 +144,74 @@ class PostgresStore(Store):
         self.schema = schema
         self._lock = threading.RLock()
         self._write_key = _key("write", schema)
-        self._conn = psycopg.connect(url, autocommit=True, row_factory=dict_row,
-                                     application_name="factoid")
+        self._writer: int | None = None  # the thread inside a write transaction
+        self._closed = False
+        self._readers: queue.LifoQueue[Any] = queue.LifoQueue()  # the last one used goes first, so few stay open
+        for _ in range(_READERS):
+            self._readers.put(None)  # not opened yet
+        self._conn = self._connect()
         self.db = _Db(self._conn)
         # One round trip: a query string of many statements runs as one transaction, so two processes creating the
         # same tables at once take turns under the lock.
         self._conn.execute(f'select pg_advisory_xact_lock({self._write_key}); create schema if not exists "{schema}"; '
                            f'set search_path to "{schema}"; {SCHEMA}')
 
+    def _connect(self) -> Any:
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as err:
+            raise RuntimeError("the Postgres store needs psycopg: install factoid[postgres], or add psycopg[binary] "
+                               "to the project's dependencies") from err
+        return psycopg.connect(self.url, autocommit=True, row_factory=dict_row, application_name="factoid")
+
     def close(self) -> None:
+        """Close every connection, once the write and the reads under way end."""
+        self._closed = True
         with self._lock:
             self._conn.close()
+        for conn in [self._readers.get() for _ in range(_READERS)]:
+            if conn is not None:
+                conn.close()
+            self._readers.put(conn)
 
     @contextmanager
     def tx(self) -> Iterator[Any]:
         with self._lock, self._conn.transaction():
-            self._conn.execute("select pg_advisory_xact_lock(%s)", (self._write_key,))
-            yield self.db
+            writer, self._writer = self._writer, threading.get_ident()
+            try:
+                self._conn.execute("select pg_advisory_xact_lock(%s)", (self._write_key,))
+                yield self.db
+            finally:
+                self._writer = writer
+
+    @contextmanager
+    def _reading(self) -> Iterator[Any]:
+        """A connection to read on. Inside this thread's write transaction it is the write connection, so a read sees
+        what the transaction wrote."""
+        if self._writer == threading.get_ident():
+            yield self._conn
+            return
+        conn = self._readers.get()
+        try:
+            if self._closed:
+                import psycopg
+
+                raise psycopg.OperationalError("the connection is closed")
+            if conn is None or conn.closed:  # not opened yet, or dropped, as by a server restart
+                conn = self._connect()
+                conn.execute(f'set search_path to "{self.schema}", public')  # the index's own path, for pgvector's type
+            yield conn
+        finally:
+            self._readers.put(conn)
 
     def query(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> list[Any]:
-        with self._lock:
-            return self.db.execute(sql, params).fetchall()
+        with self._reading() as conn:
+            return _Db(conn).execute(sql, params).fetchall()
 
     def one(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> Any | None:
-        with self._lock:
-            return self.db.execute(sql, params).fetchone()
+        with self._reading() as conn:
+            return _Db(conn).execute(sql, params).fetchone()
 
     def _replace(self, db: Any, table: str, columns: Iterable[str], key: Iterable[str],
                  rows: list[tuple[Any, ...]]) -> None:
@@ -220,7 +263,8 @@ class PostgresIndex(Index):
 
     The URL works as for `factoid.stores.Postgres`: `url`, or the `env` variable, or libpq's own variables. It connects
     on first use, so a `settings.py` that names it can be imported without a database. With a Postgres store of the
-    same URL and schema, it uses the store's connection and lock instead of opening its own."""
+    same URL and schema, it uses the store's connections instead of opening its own: it writes on the store's write
+    connection, under its lock, and reads on its read connections."""
 
     def __init__(self, url: str | None = None, *, schema: str = "factoid", env: str = "FACTOID_POSTGRES_URL"):
         if not _SCHEMA_NAME.fullmatch(schema):
@@ -234,8 +278,8 @@ class PostgresIndex(Index):
         return f"PostgresIndex(schema={self.schema!r})"
 
     def _share(self, store: Any) -> None:
-        """Use the store's connection and lock from first use on, when it is the same database and schema, until the
-        store is closed."""
+        """Use the store's connections from first use on, when it is the same database and schema, until the store is
+        closed."""
         if not isinstance(store, PostgresStore) or \
                 (store.url, store.schema) != (self.url or os.environ.get(self.env, ""), self.schema):
             return
@@ -269,11 +313,22 @@ class PostgresIndex(Index):
             return self._conn
 
     def close(self) -> None:
-        """Close the index's own connection. A store's connection stays open for the store."""
+        """Close the index's own connection. A store's connections stay open for the store."""
         with self._lock:
             if self._conn is not None and self._store is None:
                 self._conn.close()
             self._conn = self._store = None
+
+    def _read(self, sql: str, params: tuple[Any, ...]) -> list[Any]:
+        """Rows for a read. Once set up on an open store, it takes no lock, so it waits for no write."""
+        store = self._store
+        if store is None or self._conn is None or store._conn.closed:
+            with self._lock:
+                conn, store = self._db(), self._store
+                if store is None:
+                    return conn.execute(sql, params).fetchall()
+        with store._reading() as conn:
+            return conn.execute(sql, params).fetchall()
 
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
         from psycopg.types.json import Jsonb
@@ -301,11 +356,8 @@ class PostgresIndex(Index):
     def vectors(self, namespace: str, ids: list[str]) -> dict[str, list[float]]:
         if not ids:
             return {}
-        with self._lock:
-            rows = self._db().execute(
-                "select id, vector::real[] as vector from index_rows where ns = %s and id = any(%s) "
-                "and vector is not null",
-                (namespace, list(ids))).fetchall()
+        rows = self._read("select id, vector::real[] as vector from index_rows where ns = %s and id = any(%s) "
+                          "and vector is not null", (namespace, list(ids)))
         return {r["id"]: [float(x) for x in r["vector"]] for r in rows}
 
     def _where(self, filters: dict[str, Any] | None) -> tuple[str, list[Any]]:
@@ -328,10 +380,8 @@ class PostgresIndex(Index):
             return []
         where, params = self._where(filters)
         query = " | ".join(w.lower() for w in words)
-        with self._lock:
-            rows = self._db().execute(
-                "select id from index_rows, to_tsquery('simple', %s) q where ns = %s and tsv @@ q" + where +
-                " order by ts_rank(tsv, q) desc, id limit %s", (query, namespace, *params, top_k)).fetchall()
+        rows = self._read("select id from index_rows, to_tsquery('simple', %s) q where ns = %s and tsv @@ q" + where +
+                          " order by ts_rank(tsv, q) desc, id limit %s", (query, namespace, *params, top_k))
         return [r["id"] for r in rows]
 
     def nearest(self, namespace: str, vector: list[float], top_k: int,
@@ -340,11 +390,9 @@ class PostgresIndex(Index):
 
         where, params = self._where(filters)
         try:
-            with self._lock:
-                rows = self._db().execute(
-                    "select id from index_rows where ns = %s and vector is not null" + where +
-                    " order by vector <=> %s::vector, id limit %s",
-                    (namespace, *params, _vector_text(vector), max(top_k, 1))).fetchall()
+            rows = self._read("select id from index_rows where ns = %s and vector is not null" + where +
+                              " order by vector <=> %s::vector, id limit %s",
+                              (namespace, *params, _vector_text(vector), max(top_k, 1)))
         except psycopg.errors.DataException as err:  # vectors of another length
             raise ValueError(str(err)) from err
         return [r["id"] for r in rows]

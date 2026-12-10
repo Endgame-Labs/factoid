@@ -585,15 +585,16 @@ def _postgres_app(schema: str, root: Path, settings: Any = None) -> Any:
 
 
 @pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
-def test_postgres_index_on_the_store_database_and_schema_uses_the_store_connection(monkeypatch, tmp_path):
+def test_postgres_index_on_the_store_database_and_schema_uses_the_store_connections(monkeypatch, tmp_path):
     schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
     trips = _traced(monkeypatch, tmp_path / "trace")
     app = _postgres_app(schema, tmp_path)
     try:
+        app.store.last_event()  # the store opens a connection to read on
         app.index.upsert("facts", [{"id": "f1", "text": "Vega pays Orion", "vector": [1.0, 0.0]}])
         assert app.index.bm25("facts", "Vega", 3) == app.index.nearest("facts", [1.0, 0.0], 3) == ["f1"]
         assert app.index.vectors("facts", ["f1"]) == {"f1": [1.0, 0.0]}
-        assert trips()[0] == 1
+        assert trips()[0] == 2  # the store's two, and none of the index's own
     finally:
         app.store.close()
         _drop(schema)
@@ -634,6 +635,104 @@ def test_postgres_store_closes_after_a_write_on_another_thread_ends(tmp_path):
 
 
 @pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_store_reads_while_another_read_waits():
+    import psycopg
+
+    from factoid.postgres import PostgresStore
+
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    store = PostgresStore(PG_URL, schema=schema)
+    key = uuid.uuid4().int >> 65
+    waits = f"select pg_advisory_xact_lock_shared({key})"  # until the holder lets go
+    second = threading.Event()
+    with psycopg.connect(PG_URL, autocommit=True) as holder:
+        holder.execute("select pg_advisory_lock(%s)", (key,))
+        first = threading.Thread(target=store.one, args=(waits,))
+        first.start()
+        try:
+            while first.is_alive() and not holder.execute(
+                    "select exists (select 1 from pg_stat_activity where query = %s and wait_event_type = 'Lock')",
+                    (waits,)).fetchone()[0]:
+                threading.Event().wait(0.01)
+            threading.Thread(target=lambda: (store.one("select 1"), second.set()), daemon=True).start()
+            assert second.wait(10) and first.is_alive()  # the second read ended while the first still waited
+        finally:
+            holder.execute("select pg_advisory_unlock(%s)", (key,))
+            first.join()
+            store.close()
+            _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_store_and_index_read_while_a_write_is_under_way(tmp_path):
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    app = _postgres_app(schema, tmp_path)
+    inside, release, read = threading.Event(), threading.Event(), threading.Event()
+
+    def write() -> None:
+        with app.store.tx():
+            inside.set()
+            release.wait()
+
+    writer = threading.Thread(target=write)
+    try:
+        app.index.upsert("facts", [{"id": "f1", "text": "Vega pays Orion", "vector": [1.0, 0.0]}])
+        writer.start()
+        inside.wait(10)
+        threading.Thread(target=lambda: (app.store.last_event(), app.index.bm25("facts", "Vega", 3), read.set()),
+                         daemon=True).start()
+        assert read.wait(10)
+    finally:
+        release.set()
+        writer.join()
+        app.store.close()
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_store_close_leaves_no_connection_open(monkeypatch):
+    import psycopg
+
+    from factoid.postgres import PostgresStore
+
+    connect, made = psycopg.connect, []
+
+    def recorded(*args: Any, **kwargs: Any) -> Any:
+        made.append(connect(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(psycopg, "connect", recorded)
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    store = PostgresStore(PG_URL, schema=schema)
+    try:
+        store.one("select 1")
+        store.close()
+        assert [conn.closed for conn in made] == [True, True]  # the one it writes on, and the one it read on
+    finally:
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_store_reads_again_after_the_server_drops_its_connection():
+    import psycopg
+
+    from factoid.postgres import PostgresStore
+
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    store = PostgresStore(PG_URL, schema=schema)
+    try:
+        pid = store.one("select pg_backend_pid() as pid")["pid"]
+        with psycopg.connect(PG_URL, autocommit=True) as admin:
+            admin.execute("select pg_terminate_backend(%s, 5000)", (pid,))  # as a restart does
+        with pytest.raises(psycopg.OperationalError):
+            store.one("select 1")
+        assert store.one("select 2 as n")["n"] == 2
+    finally:
+        store.close()
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
 def test_postgres_index_shares_the_next_app_store_when_the_first_closed_before_a_search(monkeypatch, tmp_path):
     schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
     trips = _traced(monkeypatch, tmp_path / "trace")
@@ -641,8 +740,9 @@ def test_postgres_index_shares_the_next_app_store_when_the_first_closed_before_a
     first.store.close()
     second = _postgres_app(schema, tmp_path, first.settings)
     try:
+        second.store.last_event()  # the second store opens a connection to read on
         assert second.index.bm25("facts", "Vega", 3) == []
-        assert trips()[0] == 2  # one for each app's store, and none for the index
+        assert trips()[0] == 3  # each app's store, the one the second reads on, and none for the index
     finally:
         second.store.close()
         second.index.close()
