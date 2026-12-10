@@ -2,7 +2,7 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
-## Unreleased
+## 0.1.38 (2026-12-10)
 
 - **Sentence passages and repair split fixes (#68, #69).** `split_sentences` no longer splits on semicolons or after
   all-caps dotted initialisms such as `T.O.`, and splits `Key: value` and bullet blocks on line boundaries while
