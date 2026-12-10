@@ -132,9 +132,41 @@ class _Db:
                 cur.executemany(_sql(sql), rows)
 
 
+class _Lock:
+    """The store's reentrant lock, which knows when a thread waits for it. A read takes it only if this thread holds it
+    already, or if it is free and no thread waits, so a stream of reads cannot hold off a write."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._waiting: list[None] = []  # one per thread blocked in `__enter__`; append and pop are atomic
+        self._holder: int | None = None  # the thread inside `with`
+        self._depth = 0
+
+    def __enter__(self) -> None:
+        self._waiting.append(None)
+        try:
+            self._lock.acquire()
+        finally:
+            self._waiting.pop()
+        self._holder, self._depth = threading.get_ident(), self._depth + 1
+
+    def __exit__(self, *_: object) -> None:
+        self._depth -= 1
+        if not self._depth:
+            self._holder = None
+        self._lock.release()
+
+    def acquire_to_read(self) -> bool:
+        held = self._holder == threading.get_ident()
+        return (held or not self._waiting) and self._lock.acquire(blocking=False)
+
+    def release(self) -> None:
+        self._lock.release()
+
+
 class PostgresStore(Store):
     """The store in a Postgres schema, on one connection that writes take turns on, under a lock. A read uses it while
-    it is free, and one of up to `_READERS` more, opened as they are needed, while it is busy."""
+    no write holds it or waits for it, and otherwise one of up to `_READERS` more, opened as they are needed."""
 
     def __init__(self, url: str = "", *, schema: str = "factoid"):
         if not _SCHEMA_NAME.fullmatch(schema):
@@ -142,7 +174,7 @@ class PostgresStore(Store):
         self.path = None
         self.url = url
         self.schema = schema
-        self._lock = threading.RLock()
+        self._lock = _Lock()
         self._write_key = _key("write", schema)
         self._closed = False
         self._readers: queue.LifoQueue[Any] = queue.LifoQueue()  # read connections not in use, the last used on top
@@ -165,14 +197,15 @@ class PostgresStore(Store):
         return psycopg.connect(self.url, autocommit=True, row_factory=dict_row, application_name="factoid")
 
     def close(self) -> None:
-        """Close every connection, once the write and the reads under way end. A read after that raises."""
-        with self._lock:
+        """Close every connection, once the write, the reads, and any other close under way end. A read after that
+        raises."""
+        with self._lock:  # held until the reads end too, so a second close waits for the first
             self._conn.close()
             self._closed = True  # only now: a read of a closed store is handed this connection
-        for conn in [self._readers.get() for _ in range(_READERS)]:
-            if conn is not None:
-                conn.close()
-            self._readers.put(conn)
+            for conn in [self._readers.get() for _ in range(_READERS)]:
+                if conn is not None:
+                    conn.close()
+                self._readers.put(conn)
 
     @contextmanager
     def tx(self) -> Iterator[Any]:
@@ -182,10 +215,11 @@ class PostgresStore(Store):
 
     @contextmanager
     def _reading(self) -> Iterator[Any]:
-        """A connection to read on: the store's own while it is free, or held by this thread's write transaction,
-        whose writes the read must see, so one thread alone opens no other. Otherwise a read connection, and a read
-        waits while all of them are busy. A closed store hands out its closed connection, so the read raises."""
-        if self._lock.acquire(blocking=False):
+        """A connection to read on: the store's own while no other thread holds it or waits for it, or while this
+        thread's write transaction holds it, whose writes the read must see, so one thread alone opens no other.
+        Otherwise a read connection, and a read waits while all of them are busy. A closed store hands out its closed
+        connection, so the read raises."""
+        if self._lock.acquire_to_read():
             try:
                 if not self._conn.closed:
                     yield from self._dropping_idle(self._conn)
@@ -199,7 +233,11 @@ class PostgresStore(Store):
                 return
             if conn is None or conn.closed:  # not opened yet, or dropped
                 opened = self._connect()
-                opened.execute(f'set search_path to "{self.schema}", public')  # as the index's own, for pgvector
+                try:
+                    opened.execute(f'set search_path to "{self.schema}", public')  # as the index's own, for pgvector
+                except BaseException:
+                    opened.close()
+                    raise
                 conn = opened
             yield from self._dropping_idle(conn)
         finally:

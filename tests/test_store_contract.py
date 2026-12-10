@@ -677,6 +677,23 @@ def test_postgres_store_reads_while_two_reads_wait():
             _drop(schema)
 
 
+def test_a_read_inside_a_write_sees_it_while_another_write_waits(opener):
+    store, waiting, seen = opener(), threading.Event(), []
+
+    def other() -> None:
+        waiting.set()
+        store.set_cursor("b", 1)  # waits for the write below
+
+    other_write = threading.Thread(target=other)
+    with store.tx():
+        store.set_cursor("a", 1)
+        other_write.start()
+        assert waiting.wait(10)
+        seen.append(store.cursor("a"))
+    other_write.join()
+    assert seen == [1]
+
+
 @pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
 def test_postgres_index_shared_by_two_apps_reads_while_the_first_store_waits_to_close(tmp_path):
     schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
@@ -719,23 +736,24 @@ def test_postgres_index_shared_by_two_apps_reads_while_the_first_store_waits_to_
 
 
 @pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
-def test_postgres_store_close_waits_for_a_read_and_leaves_no_connection_open(monkeypatch):
+def test_postgres_store_close_waits_for_reads_and_another_close_and_leaves_no_connection_open(monkeypatch):
     import psycopg
 
     from factoid.postgres import PostgresStore
 
     schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
-    key = uuid.uuid4().int >> 65
-    waits = f"select 1 as n from pg_advisory_xact_lock_shared({key})"  # until the holder lets go
-    connect, made, rows = psycopg.connect, [], []
-    inside, release = threading.Event(), threading.Event()
+    keys = [uuid.uuid4().int >> 65 for _ in range(2)]
+    waits = [f"select 1 as n from pg_advisory_xact_lock_shared({key})" for key in keys]  # until the holder lets go
+    connect, made, rows, first = psycopg.connect, [], [], []
+    inside, release, closing = threading.Event(), threading.Event(), threading.Event()
 
     def recorded(*args: Any, **kwargs: Any) -> Any:
         made.append(connect(*args, **kwargs))
         return made[-1]
 
     with connect(PG_URL, autocommit=True) as holder:
-        holder.execute("select pg_advisory_lock(%s)", (key,))
+        for key in keys:
+            holder.execute("select pg_advisory_lock(%s)", (key,))
         monkeypatch.setattr(psycopg, "connect", recorded)
         store = PostgresStore(PG_URL, schema=schema)
 
@@ -744,28 +762,99 @@ def test_postgres_store_close_waits_for_a_read_and_leaves_no_connection_open(mon
                 inside.set()
                 release.wait()
 
+        def close() -> None:
+            store.close()
+            first.append([conn.closed for conn in made])  # before the second close can tidy up after it
+
+        def close_again() -> None:
+            closing.set()
+            store.close()
+
         writer = threading.Thread(target=write, daemon=True)
-        reader = threading.Thread(target=lambda: rows.append(store.one(waits)), daemon=True)
-        closer = threading.Thread(target=store.close, daemon=True)
+        readers = [threading.Thread(target=lambda sql=sql: rows.append(store.one(sql)), daemon=True) for sql in waits]
+        closers = [threading.Thread(target=close, daemon=True), threading.Thread(target=close_again, daemon=True)]
         writer.start()
         try:
             assert inside.wait(10)
-            reader.start()  # on a read connection, since the store's own is busy
-            assert _until(lambda: _waiting(holder, waits) == 1)
-            closer.start()
-            release.set()  # the write ends, so close closes the store's own connection, then waits for the read
+            for reader in readers:
+                reader.start()  # on read connections, since the store's own is busy
+            assert _until(lambda: sum(_waiting(holder, sql) for sql in waits) == 2)
+            closers[0].start()
+            release.set()  # the write ends: the first close closes the store's own connection, then waits for reads
             assert _until(lambda: made[0].closed)
+            closers[1].start()
+            assert closing.wait(10)
+            for key, reader in zip(keys, readers):  # one at a time, so two closes waiting could each get one
+                holder.execute("select pg_advisory_unlock(%s)", (key,))
+                reader.join(10)
         finally:
             release.set()
-            holder.execute("select pg_advisory_unlock(%s)", (key,))
-        for thread in (writer, reader, closer):
-            thread.join()
+            holder.execute("select pg_advisory_unlock_all()")
+        for thread in (writer, *readers, *closers):
+            thread.join(10)
     try:
-        assert rows == [{"n": 1}]
+        assert not any(closer.is_alive() for closer in closers)
+        assert rows == [{"n": 1}, {"n": 1}]
+        assert first == [[True, True, True]]  # the store's own, and the two the reads used
         with pytest.raises(psycopg.OperationalError):
-            store.one("select 1")  # and it opens no connection
-        assert [conn.closed for conn in made] == [True, True]  # the store's own, and the one the read used
+            store.one("select 1")
+        assert len(made) == 3  # a read after close opens no connection
     finally:
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_store_reads_after_a_read_connection_fails_to_set_up(monkeypatch):
+    import psycopg
+
+    from factoid.postgres import PostgresStore
+
+    class Interrupted:
+        """A new connection whose search path is never set, as when its setup is interrupted."""
+
+        def __init__(self, conn: Any) -> None:
+            self.conn = conn
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self.conn, name)
+
+        def execute(self, sql: str, *args: Any) -> Any:
+            if sql.startswith("set search_path"):
+                raise RuntimeError("interrupted")
+            return self.conn.execute(sql, *args)
+
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    store = PostgresStore(PG_URL, schema=schema)
+    connect, made, rows = psycopg.connect, [], []
+    inside, release, read = threading.Event(), threading.Event(), threading.Event()
+
+    def write() -> None:
+        with store.tx():
+            inside.set()
+            release.wait()
+
+    def interrupted(*args: Any, **kwargs: Any) -> Any:
+        made.append(Interrupted(connect(*args, **kwargs)))
+        return made[-1]
+
+    def reads() -> None:  # on read connections, since the store's own is busy
+        monkeypatch.setattr(psycopg, "connect", interrupted)
+        with suppress(RuntimeError):
+            store.last_event()
+        monkeypatch.setattr(psycopg, "connect", connect)
+        rows.append(store.last_event())
+        read.set()
+
+    writer = threading.Thread(target=write)
+    try:
+        writer.start()
+        assert inside.wait(10)
+        threading.Thread(target=reads, daemon=True).start()
+        assert read.wait(10) and rows == [0] and made[0].closed
+    finally:
+        release.set()
+        writer.join()
+        store.close()
         _drop(schema)
 
 
