@@ -29,7 +29,6 @@ from .fact import Fact, Mention, Quote
 from .fact_evals import EvalResult
 from .judge import Noul
 from .models import CallLog, Meter, ModelClient
-from .postgres import PostgresIndex
 from .runtime import activates, stored_name, use
 from .runtime import active as _active
 from .search import Index, LocalIndex
@@ -139,8 +138,7 @@ class Factoid:
                                   timeout=settings.model_timeout, attempts=settings.model_attempts,
                                   deadline=settings.model_deadline)
         self.index: Index = settings.search or LocalIndex(None if in_memory else data / "index.db")
-        if isinstance(self.index, PostgresIndex):
-            self.index._share(self.store)
+        self.index._share(self.store)
         self.document_classes = list(documents) if documents is not None else list(Document.registered())
         self.entity_classes = list(entities) if entities is not None else list(Entity.registered())
         fact_classes = list(facts) if facts is not None else list(Fact.registered())

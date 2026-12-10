@@ -34,6 +34,9 @@ def rrf(rankings: list[list[str]], k: int = 60) -> list[tuple[str, float]]:
 class Index:
     """The interface every search backend implements."""
 
+    def _share(self, store: Any) -> None:
+        """Called with the app's store when the app opens. An index that can use the store's connection takes it."""
+
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
         raise NotImplementedError
 
