@@ -4,6 +4,11 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 
 ## Unreleased
 
+- **Sentence passages and repair split fixes (#68, #69).** `split_sentences` no longer splits on semicolons or after
+  all-caps dotted initialisms such as `T.O.`, and splits `Key: value` and bullet blocks on line boundaries while
+  keeping wrapped prose and dot-leader tables intact (#68). `Store.entities_named` now returns alias matches alongside
+  exact-name matches so ambiguous short names go to disambiguation (#68). `Fact.repair` and `Fact.repair_together` no
+  longer silently drop split sentences past six (#69).
 - **Extra HTTP request headers (#39).** `Model(..., headers=...)` accepts a mapping or callable, and each provider
   reads `<PROVIDER>_HEADERS` (a JSON object in the environment or `.env`), so header-routed gateways work without a
   local proxy.

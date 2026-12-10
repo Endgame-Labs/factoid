@@ -700,11 +700,11 @@ class Store:
         name = _norm(name)
         rows = self.query("select * from entities where merged_into is null and lower(name) = ? order by rowid",
                           (name,))
-        if rows:
-            return rows
-        return [r for r in self.query("select * from entities where merged_into is null and lower(aliases) like ? "
-                                      "order by rowid", (f"%{name}%",))
-                if name in [_norm(a) for a in json.loads(r["aliases"])]]
+        seen = {r["id"] for r in rows}
+        alias_sql = "select * from entities where merged_into is null and lower(aliases) like ? order by rowid"
+        alias_rows = [r for r in self.query(alias_sql, (f"%{name}%",))
+                      if r["id"] not in seen and name in [_norm(a) for a in json.loads(r["aliases"])]]
+        return [*rows, *alias_rows]
 
     def entity_row(self, entity_id: str) -> Any | None:
         row = self.one("select * from entities where id = ?", (entity_id,))
