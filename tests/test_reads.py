@@ -59,21 +59,31 @@ def test_events_read_on_from_a_cursor_over_http_and_mcp(make_app, fake):
     assert [e["seq"] for e in _data(replies[1])] == [e["seq"] for e in first[:2]]
 
 
+def _queries(sent, read, *args, **kwargs):
+    """How many store queries a read sends, and how many facts it returns."""
+    sent.clear()
+    found = read(*args, **kwargs)
+    return len(sent), len(found)
+
+
 def test_reads_load_any_number_of_facts_in_the_same_queries(make_app, fake, monkeypatch):
     queries, sent = [], []
     for n in (1, 50):
         app = build(make_app, fake)
-        app.ingest_text("\n\n".join(f"Vega shipped part {i} of the order to Orion." for i in range(n)),
-                        document_type=Contract, metadata={"signed_at": "2025-03-01T00:00:00Z"})
-        sent.clear()
+        inner = fake.noul  # Orion is refused as a placeholder, so every fact has an unlinked mention
+        fake.noul = lambda q, s, inner=inner: 0.1 if "specific named thing" in q.instructions and \
+            s["mention"] == "Orion" else inner(q, s)
+        facts = app.ingest_text("\n\n".join(f"Vega shipped part {i} of the order to Orion." for i in range(n)),
+                                document_type=Contract, metadata={"signed_at": "2025-03-01T00:00:00Z"}).facts
+        ids = [f.id for f in facts]
+        vega = app.load_entity(next(m.entity_id for m in facts[0].mentions if m.entity_id))
         for name in ("query", "one"):
             read = getattr(app.store, name)
             monkeypatch.setattr(app.store, name, lambda *args, read=read: sent.append(args[0]) or read(*args))
-        ids = [f.id for f in app.list_facts()]
-        assert len(ids) == n
-        listed = len(sent)
-        assert len(app.search_facts("shipped part order", top_k=36)) == min(n, 36)
-        searched = len(sent)
+        counts = [_queries(sent, app.list_facts), _queries(sent, app.search_facts, "shipped part order", top_k=36),
+                  _queries(sent, app.load_facts, ids), _queries(sent, app.entity_facts, vega),
+                  _queries(sent, app.unlinked_facts)]
+        assert [found for _, found in counts] == [n, min(n, 36), n, n, n]
         assert [f.id for f in app.load_facts(["fact_none", *reversed(ids)])] == ids[::-1]
-        queries.append((listed, searched - listed, len(sent) - searched))
+        queries.append([q for q, _ in counts])
     assert queries[0] == queries[1]
