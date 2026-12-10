@@ -350,8 +350,17 @@ class Factoid:
         if not chunks:
             return
         texts = [(f"{c.situation}\n\n" if c.situation else "") + c.text for c in chunks]
-        vectors = self.client.embed(texts)
         keep = self.settings.keep_document_text  # without text, chunks are found by vector only
+        if self.index.server_embeds and keep:
+            self.index.upsert(self.ns("chunks"), [
+                {"id": c.id, "text": t, "document_id": document.id}
+                for c, t in zip(chunks, texts)
+            ])
+            return
+        if self.index.server_embeds and self.client.models.get("embed") is None:
+            raise ValueError("keep_document_text = False needs a client-side embed model in Settings.models, "
+                             "because chunk text is not sent to the search index")
+        vectors = self.client.embed(texts)
         self.index.upsert(self.ns("chunks"), [
             {"id": c.id, "text": t if keep else "", "vector": v, "document_id": document.id}
             for c, t, v in zip(chunks, texts, vectors)
@@ -378,7 +387,8 @@ class Factoid:
                                               document_id=document.id))
                 continue
             kept.append(fact)
-        vectors = self.client.embed([f.text for f in kept]) if kept else []
+        vectors: list[list[float] | None] = ([None] * len(kept) if self.index.server_embeds
+                                             else (self.client.embed([f.text for f in kept]) if kept else []))
         for fact, vector in zip(kept, vectors):
             fact.vector = vector
             fact.similar = self._similar_facts(fact, vector, limit=3)
@@ -545,7 +555,8 @@ class Factoid:
             if old is not None:
                 replaces[fact.id] = old
         self.map(lambda f: run_step(f, "assess"), fresh)
-        vectors = self.client.embed([f.text for f in fresh]) if fresh else []
+        vectors: list[list[float] | None] = ([None] * len(fresh) if self.index.server_embeds
+                                             else (self.client.embed([f.text for f in fresh]) if fresh else []))
         resolving = bool(getattr(type(document), "resolve_cells", False))
         saved = []
         for fact, vector in zip(fresh, vectors):
@@ -555,9 +566,11 @@ class Factoid:
             elif resolving and not self._resolve(fact, context):
                 continue
             _add_context(fact, context)  # after resolve: every row shares it, so it would make each row a candidate
-            fact.vector = vector  # after resolve too, which looks up a cell's candidates by its words alone
+            if vector is not None:
+                fact.vector = vector  # after resolve too, which looks up a cell's candidates by its words alone
             run_step(fact, "save")
-            del fact.vector  # indexed: a table's facts can be many, and each vector is large
+            if hasattr(fact, "vector"):
+                del fact.vector  # indexed: a table's facts can be many, and each vector is large
             saved.append(fact)
         return saved
 
@@ -826,9 +839,10 @@ class Factoid:
                             self.rejected.append(Rejected(candidate.text, second.failed, second.scores,
                                                           candidate.document_id, [q.text for q in candidate.quotes],
                                                           part_attempts))
-                vectors = self.client.embed([c.text for c in kept])
-                for candidate, vector in zip(kept, vectors):
-                    candidate.vector = vector
+                if not self.index.server_embeds:
+                    vectors = self.client.embed([c.text for c in kept])
+                    for candidate, vector in zip(kept, vectors):
+                        candidate.vector = vector
                 return kept
         self._record(fact, result)
         if result.passed:
@@ -942,23 +956,34 @@ class Factoid:
             if fact.text in previous and previous[fact.text] in free:
                 self._restate(document, fact, previous[fact.text])
                 free.pop(fact.id)
-        rest = [f for f in facts if not getattr(f, "restated", False) and getattr(f, "vector", None)]
+        rest = [f for f in facts if not getattr(f, "restated", False)
+                and (self.index.server_embeds or getattr(f, "vector", None))]
         if not free or not rest:
             return
         ids = list(free)
-        vectors = dict(zip(ids, self.client.embed([free[i]["text"] for i in ids])))
+        vectors = {} if self.index.server_embeds else dict(zip(ids, self.client.embed([free[i]["text"] for i in ids])))
         pairs = []
         for fact in rest:
             mine = {text_hash(q.text) for q in fact.quotes if q.text}
             numbers = _numbers(fact.text)
-            for old_id in ids:
-                if sorted(json.loads(free[old_id]["traits"] or "[]")) != sorted(fact.trait_names):
-                    continue
-                if not mine & quotes.get(old_id, set()) or not _numbers(free[old_id]["text"]) <= numbers:
-                    continue
-                score = _cosine(fact.vector, vectors[old_id])
-                if score >= self.reuse_similarity:
-                    pairs.append((score, id(fact), fact, old_id))
+            eligible = [
+                old_id for old_id in ids
+                if sorted(json.loads(free[old_id]["traits"] or "[]")) == sorted(fact.trait_names)
+                and (mine & quotes.get(old_id, set()))
+                and _numbers(free[old_id]["text"]) <= numbers
+            ]
+            if not eligible:
+                continue
+            if self.index.server_embeds:
+                scores = self.index.similarities(self.ns("facts"), fact.text, eligible)
+                for old_id, score in scores.items():
+                    if score >= self.reuse_similarity:
+                        pairs.append((score, id(fact), fact, old_id))
+            else:
+                for old_id in eligible:
+                    score = _cosine(fact.vector, vectors[old_id])
+                    if score >= self.reuse_similarity:
+                        pairs.append((score, id(fact), fact, old_id))
         taken: set[int] = set()
         for _, key, fact, old_id in sorted(pairs, key=lambda p: -p[0]):
             if key in taken or old_id not in free:
@@ -1062,12 +1087,17 @@ class Factoid:
         return {q["fact_id"] for q in self.store.quotes_of(fact_ids) if q["document_id"] != document_id}
 
     def _index_fact(self, fact: Fact) -> None:
-        vector = getattr(fact, "vector", None) or self.client.embed([fact.text])[0]
-        self.index.upsert(self.ns("facts"), [{
-            "id": fact.id, "text": fact.text, "vector": vector, "class": stored_name(type(fact)),
+        vector = getattr(fact, "vector", None)
+        if vector is None and not self.index.server_embeds:
+            vector = self.client.embed([fact.text])[0]
+        row: dict[str, Any] = {
+            "id": fact.id, "text": fact.text, "class": stored_name(type(fact)),
             "entity_ids": sorted({m.entity_id for m in fact.mentions if m.entity_id}) or ["-"],
             "traits": fact.trait_names or ["-"], "document_id": fact.document_id,
-        }])
+        }
+        if vector is not None:
+            row["vector"] = vector
+        self.index.upsert(self.ns("facts"), [row])
 
     @activates
     def load_fact(self, fact_id: str) -> Fact | None:
@@ -1308,7 +1338,7 @@ class Factoid:
 
     # -- reads ----------------------------------------------------------------------------------------------
 
-    def _similar_facts(self, fact: Fact, vector: list[float], limit: int) -> list[Fact]:
+    def _similar_facts(self, fact: Fact, vector: list[float] | None, limit: int) -> list[Fact]:
         # Only the fact's own document's facts: resolve judges a fact against other documents' facts, so a
         # restatement confirms the fact it repeats. A revision's old facts are left to resolve too.
         revising = set(self._revising.get(fact.document_id or "", {}).values())
@@ -1370,7 +1400,7 @@ class Factoid:
         if fact_class is not None:
             filters["class"] = [stored_name(k) for k in self.fact_classes if issubclass(k, fact_class)] or \
                 [stored_name(fact_class)]
-        vector = self.client.embed([query])[0]
+        vector = None if self.index.server_embeds else self.client.embed([query])[0]
         pool = max(self.settings.search_candidates, top_k)
         fused = self.index.hybrid(self.ns("facts"), query, vector, pool, filters or None)
         moment = parse_query_datetime(as_of) if as_of is not None else now()
@@ -1419,7 +1449,7 @@ class Factoid:
             if not docs:
                 return []
             filters = {"document_id": docs}
-        vector = self.client.embed([query])[0]
+        vector = None if self.index.server_embeds else self.client.embed([query])[0]
         out = []
         for chunk_id, score in self.index.hybrid(self.ns("chunks"), query, vector, top_k, filters):
             row = self.store.chunk_row(chunk_id)

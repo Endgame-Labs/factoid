@@ -935,6 +935,8 @@ def _needed_keys(app: Any) -> dict[str, list[str]]:
     """The providers a project's settings call, and the workloads each one serves."""
     needed: dict[str, list[str]] = {}
     for workload, model in app.client.models.items():
+        if workload == "embed" and getattr(app.index, "server_embeds", False):
+            continue
         if model is not None and model.provider_name in PROVIDERS:
             needed.setdefault(model.provider_name, []).append(workload)
     if type(app.index).__name__ == "Turbopuffer":
@@ -1086,6 +1088,10 @@ def models() -> None:
     click.echo(f"{'workload':<10} {'model':<34} key")
     steps = [s for s in GENERATION_STEPS if s in app.client.models]
     for workload in ("choose", "generate", *steps, "embed", "rerank"):
+        if workload == "embed" and getattr(app.index, "server_embeds", False):
+            embed_name = app.index._embed_model() if hasattr(app.index, "_embed_model") else str(app.index.embed)
+            click.echo(f"{workload:<10} {embed_name:<34} server-side ({type(app.index).__name__})")
+            continue
         model = app.client.models.get(workload)
         if model is None:
             click.echo(f"{workload:<10} {'(none)':<34} -")
@@ -1119,8 +1125,9 @@ def doctor() -> None:
     checks = {
         "choose": lambda: app.client.ask({"text": "Factoid doctor."}, {"ok": Noul("Is this a test?")}),
         "generate": lambda: app.client.generate("Answer with the word ok."),
-        "embed": lambda: app.client.embed(["ok"]),
     }
+    if not getattr(app.index, "server_embeds", False):
+        checks["embed"] = lambda: app.client.embed(["ok"])
     if app.client.models.get("rerank"):
         checks["rerank"] = lambda: app.client.rerank("ok", ["ok", "no"])
     failed = bool(problems)
@@ -1133,6 +1140,8 @@ def doctor() -> None:
             click.echo(f"{workload:<10} FAILED: {err}")
     try:
         app.index.bm25(app.ns("facts"), "doctor", 1)
+        if getattr(app.index, "server_embeds", False) and hasattr(app.index, "nearest_text"):
+            app.index.nearest_text(app.ns("facts"), "doctor", 1)
         click.echo(f"{'search':<10} ok ({type(app.index).__name__})")
     except Exception as err:
         failed = True

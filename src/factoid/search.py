@@ -34,6 +34,9 @@ def rrf(rankings: list[list[str]], k: int = 60) -> list[tuple[str, float]]:
 class Index:
     """The interface every search backend implements."""
 
+    #: True when the backend embeds row `text` and query text server-side.
+    server_embeds: bool = False
+
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
         raise NotImplementedError
 
@@ -42,6 +45,10 @@ class Index:
 
     def vectors(self, namespace: str, ids: list[str]) -> dict[str, list[float]]:
         """The stored vectors of these rows, by id. A row with none is left out."""
+        return {}
+
+    def similarities(self, namespace: str, text: str, ids: list[str]) -> dict[str, float]:
+        """Cosine similarity of `text` against stored rows `ids`, when the backend embeds server-side."""
         return {}
 
     def bm25(self, namespace: str, text: str, top_k: int, filters: dict[str, Any] | None = None) -> list[str]:
@@ -359,12 +366,32 @@ class Turbopuffer(Index):
     """turbopuffer, or any service with a turbopuffer-compatible API."""
 
     def __init__(self, base_url: str | None = None, retrieve: str = "hybrid-rrf", budget_tokens: int = 1500,
-                 prefix: str | None = None, timeout: float = 60.0):
+                 prefix: str | None = None, timeout: float = 60.0,
+                 embed: str | dict[str, Any] | None = None):
         self.base_url = (base_url or os.environ.get("TURBOPUFFER_BASE_URL") or self._default_url()).rstrip("/")
         self.retrieve = retrieve
         self.budget_tokens = budget_tokens
         self.prefix = prefix
+        self.embed = embed
         self._http = httpx.Client(timeout=timeout)
+
+    @property
+    def server_embeds(self) -> bool:
+        return self.embed is not None
+
+    def _embed_attr(self) -> str:
+        if self.embed is None:
+            return "vector"
+        if isinstance(self.embed, dict) and self.embed.get("attribute"):
+            return str(self.embed["attribute"])
+        return "$embed_text"
+
+    def _embed_model(self) -> str:
+        if isinstance(self.embed, str):
+            return self.embed
+        if isinstance(self.embed, dict):
+            return str(self.embed.get("model", ""))
+        return ""
 
     @staticmethod
     def _default_url() -> str:
@@ -389,15 +416,23 @@ class Turbopuffer(Index):
         return response.json()
 
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        text_schema: dict[str, Any] = {"type": "string", "full_text_search": True}
+        if self.embed is not None:
+            text_schema["embed"] = self.embed
+        embed_attr = self._embed_attr()
         for start in range(0, len(rows), 200):
             batch = []
             for row in rows[start:start + 200]:
                 item = {k: v for k, v in row.items() if v is not None}
+                if self.embed is not None and "vector" in item and embed_attr != "vector":
+                    item[embed_attr] = item.pop("vector")
                 batch.append(item)
             self._post(f"/v2/namespaces/{self._ns(namespace)}", {
                 "upsert_rows": batch,
                 "distance_metric": "cosine_distance",
-                "schema": {"text": {"type": "string", "full_text_search": True}},
+                "schema": {"text": text_schema},
             })
 
     def delete(self, namespace: str, ids: list[str]) -> None:
@@ -405,14 +440,31 @@ class Turbopuffer(Index):
             self._post(f"/v2/namespaces/{self._ns(namespace)}", {"deletes": ids})
 
     def vectors(self, namespace: str, ids: list[str]) -> dict[str, list[float]]:
+        attr = self._embed_attr()
         out: dict[str, list[float]] = {}
         for start in range(0, len(ids), 500):
             part = ids[start:start + 500]
             body = {"filters": ["id", "In", part], "rank_by": ["id", "asc"], "top_k": len(part),
-                    "include_attributes": ["vector"]}
+                    "include_attributes": [attr]}
             for row in self._post(f"/v2/namespaces/{self._ns(namespace)}/query", body)["rows"]:
-                if row.get("vector") is not None:
-                    out[row["id"]] = row["vector"]
+                if row.get(attr) is not None:
+                    out[row["id"]] = row[attr]
+        return out
+
+    def similarities(self, namespace: str, text: str, ids: list[str]) -> dict[str, float]:
+        if not ids or not text.strip() or not self.server_embeds:
+            return {}
+        out: dict[str, float] = {}
+        for start in range(0, len(ids), 500):
+            part = ids[start:start + 500]
+            body = {
+                "filters": ["id", "In", part],
+                "rank_by": ["text", "ANN", ["Embed", text]],
+                "top_k": len(part),
+            }
+            for row in self._post(f"/v2/namespaces/{self._ns(namespace)}/query", body).get("rows", []):
+                if row.get("$dist") is not None:
+                    out[row["id"]] = 1.0 - float(row["$dist"])
         return out
 
     @staticmethod
@@ -440,7 +492,35 @@ class Turbopuffer(Index):
 
     def nearest(self, namespace: str, vector: list[float], top_k: int,
                 filters: dict[str, Any] | None = None) -> list[str]:
-        body: dict[str, Any] = {"rank_by": ["vector", "ANN", vector], "top_k": top_k}
+        body: dict[str, Any] = {"rank_by": [self._embed_attr(), "ANN", vector], "top_k": top_k}
         if (f := self._filters(filters)) is not None:
             body["filters"] = f
         return [row["id"] for row in self._post(f"/v2/namespaces/{self._ns(namespace)}/query", body)["rows"]]
+
+    def nearest_text(self, namespace: str, text: str, top_k: int,
+                     filters: dict[str, Any] | None = None) -> list[str]:
+        if not text.strip():
+            return []
+        body: dict[str, Any] = {"rank_by": ["text", "ANN", ["Embed", text]], "top_k": top_k}
+        if (f := self._filters(filters)) is not None:
+            body["filters"] = f
+        return [row["id"] for row in self._post(f"/v2/namespaces/{self._ns(namespace)}/query", body)["rows"]]
+
+    def hybrid(self, namespace: str, text: str, vector: list[float] | None, top_k: int,
+               filters: dict[str, Any] | None = None) -> list[tuple[str, float]]:
+        if vector is None and self.server_embeds:
+            if not text.strip():
+                return []
+            f = self._filters(filters)
+            bm25_q: dict[str, Any] = {"rank_by": ["text", "BM25", text], "top_k": top_k}
+            ann_q: dict[str, Any] = {"rank_by": ["text", "ANN", ["Embed", text]], "top_k": top_k}
+            if f is not None:
+                bm25_q["filters"] = f
+                ann_q["filters"] = f
+            data = self._post(f"/v2/namespaces/{self._ns(namespace)}/query", {"queries": [bm25_q, ann_q]})
+            results = data.get("results")
+            if not results:
+                return []
+            rankings = [[row["id"] for row in leg.get("rows", [])] for leg in results]
+            return rrf(rankings)[:top_k]
+        return super().hybrid(namespace, text, vector, top_k, filters)

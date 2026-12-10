@@ -832,6 +832,7 @@ class Project(Settings):
     }
     search = Turbopuffer(
         base_url="https://gcp-us-central1.turbopuffer.com",  # or a turbopuffer-compatible one, like blowfish
+        embed="text-embedding-3-small",                      # optional: let the search server embed writes and queries
         retrieve="hybrid-rrf",
         budget_tokens=1500,
     )
@@ -1036,11 +1037,13 @@ qualify row_number() over (partition by id order by exported_through desc) = 1;
 ### Turbopuffer
 
 The turbopuffer export writes one row per fact, keyed by the fact's id. Each row includes its vector, `text` (with a
-BM25 index), `class`, `traits`, `status`, `valid_from`, `valid_until`, `document_id`, and `entity_ids`. Entities,
-documents, and quotes are not included. Join them from the Parquet files or Factoid's API. This namespace is separate
-from the index Factoid searches itself. The export uses `TURBOPUFFER_API_KEY` or `TURBOPUFFER_BASE_URL`. Passing
-`--full` deletes the namespace and writes every fact again. In a turbopuffer filter, a fact with no `valid_from` still
-matches `valid_from < date`. Add `["valid_from", "NotEq", null]` when you need to exclude those facts.
+BM25 index), `class`, `traits`, `status`, `valid_from`, `valid_until`, `document_id`, and `entity_ids`. Pass
+`embed="model-name"` (or a turbopuffer embed config dict) to let turbopuffer or Blowfish embed `text` server-side
+instead of sending vectors from Factoid. Entities, documents, and quotes are not included. Join them from the Parquet
+files or Factoid's API. This namespace is separate from the index Factoid searches itself. The export uses
+`TURBOPUFFER_API_KEY` or `TURBOPUFFER_BASE_URL`. Passing `--full` deletes the namespace and writes every fact again. In
+a turbopuffer filter, a fact with no `valid_from` still matches `valid_from < date`. Add `["valid_from", "NotEq", null]`
+when you need to exclude those facts.
 
 ## HTTP API
 

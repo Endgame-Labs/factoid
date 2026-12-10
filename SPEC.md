@@ -2376,4 +2376,22 @@ All dates are 2026-11-13 unless noted.
        (`expires == "estimated"`) check `resolve_verify_question` before superseding an `expires == "never"` past event
        (#42). `stance` stays out of v1; argued prose, Markdown heading propagation (#36), and table column-header
        caution (#52) are handled in `label_sections` and `extract.md.j2`.
+168. Decided (Kyle, 2026-12-10): native server-side embeddings on `Turbopuffer` search and export. Both
+     `factoid.search.Turbopuffer` and `factoid.exports.Turbopuffer` accept `embed=` (a model name string or an embed
+     config dict matching turbopuffer and Blowfish, such as `{"model": ..., "dims": ..., "attribute": ...}`).
+     - **Search (`factoid.search.Turbopuffer`):** when `embed` is set, `Index.server_embeds` is `True`. Upserts declare
+       `"embed": self.embed` on the `"text"` schema column and omit client-side vectors; precomputed vectors supplied on
+       a row (such as when re-indexing after a context update or with `keep_document_text = False`) are written to the
+       generated vector column (`$embed_text` by default, or `embed["attribute"]`) so the server does not re-embed
+       unchanged text. Hybrid queries send one `multi_query` combining `["text", "BM25", text]` and
+       `["text", "ANN", ["Embed", text]]` and fuse them with `rrf`. `vectors()` reads the generated vector column, and
+       `similarities()` computes cosine similarity (`1 - $dist`) against candidate fact IDs via `["Embed", text]` so
+       document re-ingest ID reuse (`_reuse_ids`) works with no client-side embedding model.
+     - **App and CLI:** when `self.index.server_embeds` is `True`, `Factoid` skips every `client.embed(...)` call during
+       ingest, repair, re-indexing, re-ingest ID reuse, and search (`keep_document_text = False` still requires a
+       client-side `embed` model because chunk text is not sent to the index). `factoid keys` does not require a
+       client-side embed provider key, `factoid models` shows the server-side model, and `factoid doctor` checks
+       `nearest_text` on the index instead of calling `client.embed`.
+     - **Export (`factoid.exports.Turbopuffer`):** when `embed` is set, `wants_vectors` is `False`, rows omit `"vector"`,
+       and the upsert schema includes `"embed": self.embed` on `"text"`.
 

@@ -212,11 +212,17 @@ def _vectors(app: Any, facts: list[dict[str, Any]]) -> tuple[dict[str, list[floa
     ids = [f["id"] for f in facts]
     found = app.index.vectors(app.ns("facts"), ids)
     missing = [f for f in facts if f["id"] not in found]
-    for part in [missing[i:i + 100] for i in range(0, len(missing), 100)]:
-        for fact, vector in zip(part, app.client.embed([f["text"] for f in part])):
-            found[fact["id"]] = list(vector)
-    model = app.settings.all_models().get("embed")
-    return found, model.name if model is not None else ""
+    if missing and not getattr(app.index, "server_embeds", False):
+        for part in [missing[i:i + 100] for i in range(0, len(missing), 100)]:
+            for fact, vector in zip(part, app.client.embed([f["text"] for f in part])):
+                found[fact["id"]] = list(vector)
+    if getattr(app.index, "server_embeds", False):
+        embed_cfg = getattr(app.index, "embed", None)
+        model_name = embed_cfg if isinstance(embed_cfg, str) else str((embed_cfg or {}).get("model", ""))
+    else:
+        model = app.settings.all_models().get("embed")
+        model_name = model.name if model is not None else ""
+    return found, model_name
 
 
 # -- Parquet -----------------------------------------------------------------------------------------------
@@ -322,16 +328,17 @@ def _schema(pa: Any, table: str, vectors: bool) -> Any:
 class Turbopuffer(Export):
     """A turbopuffer namespace, or one on a turbopuffer-compatible service, for an app to search.
 
-    One row per fact, keyed by its id: its vector, `text` (with a BM25 index), `class`, `traits`, `status`,
-    `valid_from`, `valid_until`, `document_id`, and `entity_ids`. This is separate from the index Factoid searches
-    itself. `--full` deletes the namespace and writes every fact again.
+    One row per fact, keyed by its id: its vector (or server-side `embed`), `text` (with a BM25 index), `class`,
+    `traits`, `status`, `valid_from`, `valid_until`, `document_id`, and `entity_ids`. This is separate from the index
+    Factoid searches itself. `--full` deletes the namespace and writes every fact again.
     """
 
-    wants_vectors = True
-
-    def __init__(self, namespace: str, base_url: str | None = None):
+    def __init__(self, namespace: str, base_url: str | None = None,
+                 embed: str | dict[str, Any] | None = None):
         self.namespace = namespace
         self.base_url = base_url
+        self.embed = embed
+        self.wants_vectors = embed is None
 
     def describe(self) -> str:
         return f"Turbopuffer({self.namespace})"
@@ -339,7 +346,7 @@ class Turbopuffer(Export):
     def _client(self) -> Any:
         from .search import Turbopuffer as Client
 
-        return Client(base_url=self.base_url)
+        return Client(base_url=self.base_url, embed=self.embed)
 
     def send(self, batch: Batch) -> None:
         client = self._client()
@@ -349,19 +356,28 @@ class Turbopuffer(Export):
             if response.status_code not in (200, 202, 404):
                 raise RuntimeError(f"turbopuffer delete {self.namespace}: HTTP {response.status_code}: "
                                    f"{response.text[:300]}")
-        rows = [self.row(fact, batch.vectors.get(fact["id"])) for fact in batch.facts]
+        schema = dict(TURBOPUFFER_SCHEMA)
+        if self.embed is not None:
+            schema["text"] = {**TURBOPUFFER_SCHEMA["text"], "embed": self.embed}
+        rows = [self.row(fact, None if self.embed is not None else batch.vectors.get(fact["id"]),
+                         require_vector=self.embed is None) for fact in batch.facts]
         for start in range(0, len(rows), 200):
             client._post(path, {"upsert_rows": rows[start:start + 200], "distance_metric": "cosine_distance",
-                                "schema": TURBOPUFFER_SCHEMA})
+                                "schema": schema})
 
     @staticmethod
-    def row(fact: dict[str, Any], vector: list[float] | None) -> dict[str, Any]:
-        if vector is None:
+    def row(fact: dict[str, Any], vector: list[float] | None, *, require_vector: bool = True) -> dict[str, Any]:
+        if require_vector and vector is None:
             raise RuntimeError(f"no vector for fact {fact['id']}")
-        return {"id": fact["id"], "vector": list(vector), "text": fact["text"], "class": fact["class"],
-                "traits": fact["traits"], "status": fact["status"], "valid_from": _iso(fact["valid_from"]),
-                "valid_until": _iso(fact["valid_until"]), "document_id": fact["document_id"],
-                "entity_ids": fact["entity_ids"]}
+        item: dict[str, Any] = {
+            "id": fact["id"], "text": fact["text"], "class": fact["class"],
+            "traits": fact["traits"], "status": fact["status"], "valid_from": _iso(fact["valid_from"]),
+            "valid_until": _iso(fact["valid_until"]), "document_id": fact["document_id"],
+            "entity_ids": fact["entity_ids"],
+        }
+        if vector is not None:
+            item["vector"] = list(vector)
+        return item
 
 
 #: Types for the attributes turbopuffer cannot infer from a first row, such as an empty list or a missing date.
