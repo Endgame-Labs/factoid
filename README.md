@@ -967,10 +967,10 @@ Postgres holds the same tables as SQLite: documents, facts, quotes, mentions, en
 Every write takes a lock for the schema before it starts, so writes from all processes apply one at a time. Each write
 is short, and model calls happen outside it, so ingest from several processes still runs side by side. Events are
 numbered under the same lock, so an export never skips an event that committed late, and two runs of one export take
-turns. Reads take no lock. A store reads on its own connection while it is free, and opens up to four more while reads
-overlap. An export holds one more while it runs. The call cache (`.factoid/calls.db`) and the local search index
-(`.factoid/index.db`) stay in the project folder. An eval run, or a command given `--data-dir`, uses a SQLite file in
-its own folder, so it never writes to the shared store.
+turns. A store reads on its own connection while no write holds it or waits for it, and otherwise on one of up to four
+more, so a read never waits for a write. An export holds one more while it runs. The call cache (`.factoid/calls.db`)
+and the local search index (`.factoid/index.db`) stay in the project folder. An eval run, or a command given
+`--data-dir`, uses a SQLite file in its own folder, so it never writes to the shared store.
 
 Search can live in Postgres too, with `search = PostgresIndex()` from `factoid.postgres`. It needs the pgvector
 extension. Vector search is exact cosine search, as in the local index. The keyword side is Postgres full text search
