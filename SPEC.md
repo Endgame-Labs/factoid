@@ -1570,7 +1570,7 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   supersession 1 of 2. Details are in `examples/legal/README.md`.
 - **Default decision model** (decision 139): `typesafe/jev-1.14.0`, in `settings.py`, the `jev` preset, and the
   example apps.
-- **PyPI:** 0.1.39 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
+- **PyPI:** 0.1.40 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
 - **Landing page** (decisions 124, 126, 131, 136, and 141): Jinja templates in `site/` with one shared header, nav, and
   footer, served by Flask while you work and built to self-contained static pages (`site/app.py`). Hosted on GitHub
   Pages at https://endgame-labs.github.io/factoid/; `.github/workflows/pages.yml` builds and publishes it on every
@@ -2541,9 +2541,9 @@ All dates are 2026-11-13 unless noted.
      list of ids (`fact_rows`, `quotes_of`, `mentions_of`, `relations_of`, `entity_rows`, `document_rows`, and
      `document_titles`) sends the ids as one array (`= any(...)`), in one query, instead of `in (...)` 500 at a time.
      SQLite still reads 500 at a time, under its limit on parameters. `load_fact` goes through `load_facts`, so it makes
-     one round trip where it made three, and so does each fact `contradictions` and resolve load one at a time. Behind a
-     proxy adding 18 ms each way, `load_facts` of 20, 500, and 1,500 ids took 40, 70, and 104 ms (median of 15), where it
-     took 115, 129, and 387 ms in 3, 3, and 9 round trips.
+     one round trip where it made three, and so does each fact `contradictions` and resolve load one at a time. Behind
+     a proxy adding 18 ms each way, `load_facts` of 20, 500, and 1,500 ids took 40, 70, and 104 ms (median of 15),
+     where it took 115, 129, and 387 ms in 3, 3, and 9 round trips.
 176. Decided (Kyle, 2026-12-11, PR #72, Dustin Larimer): `import factoid`, and an app that only reads facts, load
      neither numpy nor jinja2. numpy loads when the local index or the call log first handles a vector, and jinja2 when
      a template is first compiled. A built-in prompt compiles at its first render. A file named with `template(path)`

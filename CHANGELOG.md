@@ -2,7 +2,7 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
-## Unreleased
+## 0.1.40 (2026-12-11)
 
 - **Postgres reads run side by side (#70).** A Postgres store reads on its own connection while no write holds it or
   waits for it, and otherwise on up to four more, so reads in one process no longer take turns, and a search no longer
