@@ -659,6 +659,27 @@ def test_postgres_index_whose_setup_fails_stays_unshared():
 
 
 @pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_index_writes_fail_as_the_store_writes_do_after_a_server_restart(tmp_path):
+    import psycopg
+
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    app = _postgres_app(schema, tmp_path)
+    try:
+        app.index.upsert("facts", [{"id": "f1", "text": "Vega pays Orion", "vector": [1.0, 0.0]}])
+        with psycopg.connect(PG_URL, autocommit=True) as admin:  # as a server restart does
+            admin.execute("select pg_terminate_backend(%s, 5000)", (app.store._conn.info.backend_pid,))
+        with pytest.raises(psycopg.OperationalError):
+            app.store.set_cursor("a", 1)
+        with pytest.raises(psycopg.OperationalError):
+            app.index.upsert("facts", [{"id": "f2", "text": "Orion pays Vega", "vector": [0.0, 1.0]}])
+        with pytest.raises(psycopg.OperationalError):
+            app.index.delete("facts", ["f1"])
+    finally:
+        app.store.close()
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
 def test_postgres_index_shared_by_two_apps_keeps_working_when_the_first_store_closes(tmp_path):
     schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
     first = _postgres_app(schema, tmp_path)

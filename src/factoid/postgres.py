@@ -370,8 +370,9 @@ class PostgresIndex(Index):
 
     def _forget_closed_store(self) -> None:
         """Every app built from one settings class shares its index, so the store it shares may be another app's,
-        and closed."""
-        if self._store is not None and self._store._conn.closed:
+        and closed. A store whose connection dropped, as after a server restart, stays shared: its writes fail, and so
+        do the index's."""
+        if self._store is not None and self._store._closed:
             self._conn = self._store = None
 
     def _db(self) -> Any:
