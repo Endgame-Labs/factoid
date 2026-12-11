@@ -190,6 +190,11 @@ def test_facts_save_with_quotes_mentions_and_events(store):
     assert store.fact_row("nope") is None and store.fact_rows(["f1", "nope"])[0]["id"] == "f1"
     assert [q["text"] for q in store.quotes_of(["f1"])] == ["Orion ships.", "Vega pays Orion.", "V"]
     assert [m["entity_id"] for m in store.mentions_of(["f1", "nope"])] == ["e1"]
+    with store.tx() as db:  # a quote whose fact is saved between fact_parts' reads, on Postgres
+        db.execute('insert into quotes (fact_id, document_id, passage_n, start, "end", text) values (?, ?, ?, ?, ?, ?)',
+                   ("f9", "doc_1", 0, 0, 1, "V"))
+    assert store.fact_parts(["f1", "f9", "nope"]) == \
+        (store.fact_rows(["f1"]), store.quotes_of(["f1"]), store.mentions_of(["f1"]))
 
 
 def test_a_documents_quotes_and_context_belong_to_it(store):
@@ -583,6 +588,28 @@ def _postgres_app(schema: str, root: Path, settings: Any = None) -> Any:
         call_log = "none"
 
     return Factoid(settings or Project, root=root, documents=[], entities=[], facts=[])
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_reads_any_number_of_ids_in_one_round_trip(monkeypatch, tmp_path):
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    first = _postgres_app(schema, tmp_path)
+    _doc(first.store)
+    _entity(first.store, "e1", "Vega")
+    _fact(first.store, "f1", "Vega pays Orion.", entities=["e1"])
+    first.store.close()
+    trips = _traced(monkeypatch, tmp_path / "trace")
+    app = _postgres_app(schema, tmp_path)  # its store sets up: one round trip
+    try:
+        ids = ["f1", *(f"nope{i}" for i in range(600))]
+        [fact] = app.load_facts(ids)
+        assert [q.text for q in fact.quotes] == ["Vega pays Orion.", "Orion ships."]
+        assert [m.entity_id for m in fact.mentions] == ["e1"]
+        assert [r["id"] for r in app.store.entity_rows(["e1", *ids])] == ["e1"]
+        assert trips() == (1, 3)
+    finally:
+        app.store.close()
+        _drop(schema)
 
 
 @pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")

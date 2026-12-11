@@ -269,6 +269,27 @@ class PostgresStore(Store):
         with self._reading() as conn:
             return _Db(conn).execute(sql, params).fetchone()
 
+    def _in(self, sql: str, ids: list[str], before: tuple[Any, ...] = (), after: tuple[Any, ...] = (),
+            size: int = 500) -> list[Any]:
+        """Run `sql` over all of `ids` in one query: its `in ({ids})` reads `= any(?)`, with the ids as one array."""
+        return self.query(sql.replace("in ({ids})", "= any(?)"), (*before, ids, *after)) if ids else []
+
+    def fact_parts(self, ids: list[str]) -> tuple[list[Any], list[Any], list[Any]]:
+        """As `Store.fact_parts`, in one round trip: the three reads go out together, in a pipeline. Each sees what had
+        committed when it ran, so the parts of a fact saved after the first are left out with it."""
+        if not ids:
+            return [], [], []
+        with self._reading() as conn:
+            with conn.pipeline():  # sent and answered as the block ends, so the fetches below wait for nothing
+                reads = [conn.execute(sql, (ids,)) for sql in (
+                    "select * from facts where id = any(%s)",
+                    "select *, rowid as _n from quotes where fact_id = any(%s)",
+                    "select *, rowid as _n from mentions where fact_id = any(%s)")]
+            rows, *parts = [read.fetchall() for read in reads]
+        found = {r["id"] for r in rows}
+        quotes, mentions = ([r for r in sorted(part, key=lambda r: r["_n"]) if r["fact_id"] in found] for part in parts)
+        return rows, quotes, mentions
+
     def _replace(self, db: Any, table: str, columns: Iterable[str], key: Iterable[str],
                  rows: list[tuple[Any, ...]]) -> None:
         columns, key = tuple(columns), tuple(key)
