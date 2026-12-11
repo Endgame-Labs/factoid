@@ -329,10 +329,11 @@ class Factoid:
         for change in self._later_changes.pop(document_id, []):
             change()
         pending = self._pending.pop(document_id, [])
-        rows = {r["id"]: r for r in self.store.fact_rows([f.id for f in pending])}
-        for fact in pending:
-            if fact.id in rows and rows[fact.id]["status"] == "pending":  # a later fact may have changed it
-                self.store.set_fields(fact.id, status=fact.status)
+        with self.store.tx():
+            rows = {r["id"]: r for r in self.store.fact_rows([f.id for f in pending])}
+            for fact in pending:
+                if fact.id in rows and rows[fact.id]["status"] == "pending":  # a later fact may have changed it
+                    self.store.set_fields(fact.id, status=fact.status)
 
     def _roll_back(self, document_id: str) -> None:
         """The ingest failed or was stopped: its new facts are replaced, none of their changes is made, and a document
