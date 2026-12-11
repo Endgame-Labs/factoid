@@ -147,17 +147,14 @@ class PostgresStore(Store):
         self._conn = psycopg.connect(url, autocommit=True, row_factory=dict_row,
                                      application_name="factoid")
         self.db = _Db(self._conn)
-        with self._conn.transaction():
-            # Two processes creating the same tables at once would collide, so they take turns.
-            self._conn.execute("select pg_advisory_xact_lock(%s)", (self._write_key,))
-            self._conn.execute(f'create schema if not exists "{schema}"')
-            self._conn.execute(f'set search_path to "{schema}"')
-            for statement in SCHEMA.split(";"):
-                if statement.strip():
-                    self._conn.execute(statement)
+        # One round trip: a query string of many statements runs as one transaction, so two processes creating the
+        # same tables at once take turns under the lock.
+        self._conn.execute(f'select pg_advisory_xact_lock({self._write_key}); create schema if not exists "{schema}"; '
+                           f'set search_path to "{schema}"; {SCHEMA}')
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
 
     @contextmanager
     def tx(self) -> Iterator[Any]:
@@ -222,7 +219,8 @@ class PostgresIndex(Index):
     Factoid creates if the user may.
 
     The URL works as for `factoid.stores.Postgres`: `url`, or the `env` variable, or libpq's own variables. It connects
-    on first use, so a `settings.py` that names it can be imported without a database."""
+    on first use, so a `settings.py` that names it can be imported without a database. With a Postgres store of the
+    same URL and schema, it uses the store's connection and lock instead of opening its own."""
 
     def __init__(self, url: str | None = None, *, schema: str = "factoid", env: str = "FACTOID_POSTGRES_URL"):
         if not _SCHEMA_NAME.fullmatch(schema):
@@ -230,33 +228,52 @@ class PostgresIndex(Index):
         self.url, self.schema, self.env = url, schema, env
         self._lock = threading.RLock()
         self._conn: Any = None
+        self._store: PostgresStore | None = None
 
     def __repr__(self) -> str:
         return f"PostgresIndex(schema={self.schema!r})"
 
+    def _share(self, store: Any) -> None:
+        """Use the store's connection and lock from first use on, when it is the same database and schema, until the
+        store is closed."""
+        if not isinstance(store, PostgresStore) or \
+                (store.url, store.schema) != (self.url or os.environ.get(self.env, ""), self.schema):
+            return
+        with self._lock:
+            self._forget_closed_store()
+            if self._conn is None and self._store is None:
+                self._store, self._lock = store, store._lock
+
+    def _forget_closed_store(self) -> None:
+        """Every app built from one settings class shares its index, so the store it shares may be another app's,
+        and closed."""
+        if self._store is not None and self._store._conn.closed:
+            self._conn = self._store = None
+
     def _db(self) -> Any:
         with self._lock:
+            self._forget_closed_store()
             if self._conn is None:
                 import psycopg
+                from psycopg.rows import dict_row
 
-                conn = psycopg.connect(self.url or os.environ.get(self.env, ""), autocommit=True,
-                                       application_name="factoid")
-                with conn.transaction():
-                    conn.execute("select pg_advisory_xact_lock(%s)", (_key("write", self.schema),))
-                    conn.execute("create extension if not exists vector")
-                    conn.execute(f'create schema if not exists "{self.schema}"')
-                    conn.execute(f'set search_path to "{self.schema}", public')
-                    for statement in _INDEX_SCHEMA.split(";"):
-                        if statement.strip():
-                            conn.execute(statement)
+                conn = self._store._conn if self._store is not None else psycopg.connect(
+                    self.url or os.environ.get(self.env, ""), autocommit=True, row_factory=dict_row,
+                    application_name="factoid")
+                # Reset first: a store's connection searches only its schema, and the extension goes where a new
+                # connection would put it.
+                conn.execute(f'select pg_advisory_xact_lock({_key("write", self.schema)}); reset search_path; '
+                             f'create extension if not exists vector; create schema if not exists "{self.schema}"; '
+                             f'set search_path to "{self.schema}", public; {_INDEX_SCHEMA}')
                 self._conn = conn
             return self._conn
 
     def close(self) -> None:
+        """Close the index's own connection. A store's connection stays open for the store."""
         with self._lock:
-            if self._conn is not None:
+            if self._conn is not None and self._store is None:
                 self._conn.close()
-                self._conn = None
+            self._conn = self._store = None
 
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
         from psycopg.types.json import Jsonb
@@ -286,9 +303,10 @@ class PostgresIndex(Index):
             return {}
         with self._lock:
             rows = self._db().execute(
-                "select id, vector::real[] from index_rows where ns = %s and id = any(%s) and vector is not null",
+                "select id, vector::real[] as vector from index_rows where ns = %s and id = any(%s) "
+                "and vector is not null",
                 (namespace, list(ids))).fetchall()
-        return {id_: [float(x) for x in vector] for id_, vector in rows}
+        return {r["id"]: [float(x) for x in r["vector"]] for r in rows}
 
     def _where(self, filters: dict[str, Any] | None) -> tuple[str, list[Any]]:
         """Filters as LocalIndex reads them: a row passes when any of its values (one, or a list) is one of the
@@ -314,7 +332,7 @@ class PostgresIndex(Index):
             rows = self._db().execute(
                 "select id from index_rows, to_tsquery('simple', %s) q where ns = %s and tsv @@ q" + where +
                 " order by ts_rank(tsv, q) desc, id limit %s", (query, namespace, *params, top_k)).fetchall()
-        return [r[0] for r in rows]
+        return [r["id"] for r in rows]
 
     def nearest(self, namespace: str, vector: list[float], top_k: int,
                 filters: dict[str, Any] | None = None) -> list[str]:
@@ -329,7 +347,7 @@ class PostgresIndex(Index):
                     (namespace, *params, _vector_text(vector), max(top_k, 1))).fetchall()
         except psycopg.errors.DataException as err:  # vectors of another length
             raise ValueError(str(err)) from err
-        return [r[0] for r in rows]
+        return [r["id"] for r in rows]
 
 
 def _vector_text(vector: Any) -> str | None:

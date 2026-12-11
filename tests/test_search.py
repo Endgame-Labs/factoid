@@ -162,3 +162,23 @@ def test_local_index_loads_every_vector_of_a_namespace_larger_than_one_read(tmp_
     LocalIndex(tmp_path / "index.db").upsert("facts", rows)
     found = LocalIndex(tmp_path / "index.db").nearest("facts", [0.0, 1.0], 5000)
     assert found == [f"r{i}" for i in reversed(range(5000))]
+
+
+def test_a_search_backend_that_does_not_subclass_index_opens_and_searches(make_app):
+    from factoid import Settings
+
+    class PassThrough:
+        """Every public call goes to a LocalIndex, as a wrapper around another backend would."""
+
+        def __init__(self):
+            self.inner = LocalIndex(None)
+
+        def __getattr__(self, name):
+            if name.startswith("_"):
+                raise AttributeError(name)
+            return getattr(self.inner, name)
+
+    class Project(Settings):
+        search = PassThrough()
+
+    assert make_app(Project, documents=[], entities=[], facts=[]).search_facts("Vega") == []

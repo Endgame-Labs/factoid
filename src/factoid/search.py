@@ -37,6 +37,9 @@ class Index:
     #: True when the backend embeds row `text` and query text server-side.
     server_embeds: bool = False
 
+    def _share(self, store: Any) -> None:
+        """Called with the app's store when the app opens. An index that can use the store's connection takes it."""
+
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
         raise NotImplementedError
 

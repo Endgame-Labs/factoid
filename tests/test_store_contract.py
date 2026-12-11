@@ -287,6 +287,16 @@ def test_contradictions_settle(store):
     assert _types(store, "b").count("fact.settled") == 2
 
 
+
+def test_relations_of_reads_either_side_once_in_the_order_made(store):
+    store.relate("a", "b", "contradicts")
+    store.relate("d", "e", "contradicts")
+    store.relate("c", "a", "supersedes")
+    store.relate("b", "c", "ends")
+    assert [(r["fact_id"], r["other_id"], r["relation"]) for r in store.relations_of(["b", "a"])] == \
+        [("a", "b", "contradicts"), ("c", "a", "supersedes"), ("b", "c", "ends")]
+    assert store.relations_of([]) == []
+
 def test_fact_queries(store):
     _doc(store, "doc_1", title="Supply")
     _doc(store, "doc_2", title="Lease")
@@ -515,3 +525,125 @@ def test_export_runs_take_turns(opener):
         order.append("second in")
     t.join()
     assert order == ["first in", "first out", "second in"]
+
+
+def _traced(monkeypatch: pytest.MonkeyPatch, path: Path) -> Callable[[], tuple[int, int]]:
+    """Trace every psycopg connection made from here on. The function returned gives how many connections were made
+    and how many round trips they made, each ended by the server's ReadyForQuery."""
+    import psycopg
+    from psycopg import pq
+
+    connect, made = psycopg.connect, []
+
+    def traced(*args: Any, **kwargs: Any) -> Any:
+        conn = connect(*args, **kwargs)
+        log = open(path, "a")  # noqa: SIM115 - libpq writes to it until the count
+        conn.pgconn.trace(log.fileno())
+        conn.pgconn.set_trace_flags(pq.Trace.SUPPRESS_TIMESTAMPS)
+        made.append((conn, log))
+        return conn
+
+    def count() -> tuple[int, int]:
+        for conn, log in made:
+            conn.pgconn.untrace()
+            log.close()
+        return len(made), path.read_text().count("\tReadyForQuery")
+
+    monkeypatch.setattr(psycopg, "connect", traced)
+    return count
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_store_and_index_each_set_up_in_one_round_trip(monkeypatch, tmp_path):
+    from factoid.postgres import PostgresIndex, PostgresStore
+
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    trips = _traced(monkeypatch, tmp_path / "trace")
+    store, index = PostgresStore(PG_URL, schema=schema), PostgresIndex(PG_URL, schema=schema)
+    try:
+        index.delete("facts", ["f1"])  # the index connects on first use: its setup, then the delete
+        assert trips() == (2, 3)
+    finally:
+        store.close()
+        index.close()
+        _drop(schema)
+
+
+def _postgres_app(schema: str, root: Path, settings: Any = None) -> Any:
+    """An app whose settings name a Postgres store and index in one schema. Apps built from the same settings share
+    its index, as apps from one `settings.py` do."""
+    from factoid import Factoid, Settings
+    from factoid.postgres import PostgresIndex
+    from factoid.stores import Postgres
+
+    class Project(Settings):
+        store = Postgres(PG_URL, schema=schema)
+        search = PostgresIndex(PG_URL, schema=schema)
+        call_log = "none"
+
+    return Factoid(settings or Project, root=root, documents=[], entities=[], facts=[])
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_index_on_the_store_database_and_schema_uses_the_store_connection(monkeypatch, tmp_path):
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    trips = _traced(monkeypatch, tmp_path / "trace")
+    app = _postgres_app(schema, tmp_path)
+    try:
+        app.index.upsert("facts", [{"id": "f1", "text": "Vega pays Orion", "vector": [1.0, 0.0]}])
+        assert app.index.bm25("facts", "Vega", 3) == app.index.nearest("facts", [1.0, 0.0], 3) == ["f1"]
+        assert app.index.vectors("facts", ["f1"]) == {"f1": [1.0, 0.0]}
+        assert trips()[0] == 1
+    finally:
+        app.store.close()
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_index_shared_by_two_apps_keeps_working_when_the_first_store_closes(tmp_path):
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    first = _postgres_app(schema, tmp_path)
+    second = _postgres_app(schema, tmp_path, first.settings)
+    try:
+        first.index.upsert("facts", [{"id": "f1", "text": "Vega pays Orion", "vector": [1.0, 0.0]}])
+        first.store.close()
+        assert second.index.bm25("facts", "Vega", 3) == ["f1"]
+    finally:
+        second.store.close()
+        second.index.close()
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_store_closes_after_a_write_on_another_thread_ends(tmp_path):
+    from factoid.postgres import PostgresStore
+
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    store = PostgresStore(PG_URL, schema=schema)
+    closed = threading.Event()
+    closer = threading.Thread(target=lambda: (store.close(), closed.set()))
+    try:
+        with store.tx() as db:
+            closer.start()
+            closed.wait(0.3)  # long enough for a close that does not wait
+            db.execute("select 1")
+        closer.join()
+        assert closed.is_set()
+    finally:
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_index_shares_the_next_app_store_when_the_first_closed_before_a_search(monkeypatch, tmp_path):
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    trips = _traced(monkeypatch, tmp_path / "trace")
+    first = _postgres_app(schema, tmp_path)
+    first.store.close()
+    second = _postgres_app(schema, tmp_path, first.settings)
+    try:
+        assert second.index.bm25("facts", "Vega", 3) == []
+        assert trips()[0] == 2  # one for each app's store, and none for the index
+    finally:
+        second.store.close()
+        second.index.close()
+        _drop(schema)
