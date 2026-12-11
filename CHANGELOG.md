@@ -2,6 +2,13 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
+## Unreleased
+
+- **Read what orders and counts facts, without loading them.** `app.store.fact_keys(ids)` gives each fact's id, class,
+  status, document, source and extraction times, and its newest quote time, in one query. An app that counts and
+  orders many facts but shows a few can load whole only those it shows. On 1,500 facts it took 7 ms, where
+  `load_facts` took 40.
+
 ## 0.1.40 (2026-12-11)
 
 - **Postgres reads run side by side (#70).** A Postgres store reads on its own connection while no write holds it or

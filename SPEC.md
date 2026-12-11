@@ -1190,7 +1190,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   otherwise on up to four more, so reads overlap instead of taking turns; a write sends its statements together and
   waits for answers once, at its end or where it reads rows, and a shared index sets up when the app opens and writes
   through the store's write, under its lock; `load_facts` reads a fact's row, quotes, and mentions in one round trip,
-  however many ids it is given.
+  however many ids it is given. Proposed (decision 178): `Store.fact_keys(ids)` reads what orders and counts facts,
+  without the rest of their rows, in one query.
   `tests/test_store_contract.py` and `tests/test_index_contract.py` run each backend; Postgres runs when
   `FACTOID_TEST_POSTGRES_URL` is set.
 - **No document text** (decision 147, issue #22): `keep_document_text = False` keeps no document, chunk, revision, or
@@ -2552,3 +2553,15 @@ All dates are 2026-11-13 unless noted.
      and branch taking turns 40 times, `python -c "import factoid"` took 211 ms (median), where it took 346, and opening
      an app on a SQLite project and reading 200 facts took 312 ms, where it took 441. `-X importtime` puts `factoid` at
      162 ms, where it was 266.
+178. Proposed (Dustin Larimer, 2026-12-11): `Store.fact_keys(ids)` gives what orders and counts facts, without the rest
+     of their rows. An app that shows a few of an entity's facts, but counts and orders all of them, loaded every fact
+     whole to do it, then dropped most. Each row holds the fact's `id`, `class`, `status`, `document_id`,
+     `source_datetime`, and `extracted_at` as stored, unparsed, and `said_last`, the greatest `said_at` of its quotes as
+     text, or None when none has one. That is the newest only when its quotes' times share a format and an offset. Rows
+     come in the order of `ids`, each once, leaving out an id with no fact, as `load_facts` does. It is one query, a
+     join of facts and quotes grouped by fact, so on Postgres it is one round trip and one snapshot, however many ids.
+     It is a new method, not an option on `fact_rows` or `fact_parts`: those give whole rows, and the newest quote time
+     is an aggregate neither returns. Factoid itself does not call it, so there is no fallback for a store that does not
+     subclass `Store`: an app that may hold one checks for the method. Behind a proxy adding 18 ms each way, 20, 500,
+     and 1,500 ids took 39, 50, and 58 ms (median of 15), where `load_facts` took 40, 71, and 100. With no added lag,
+     1,500 ids took 7 ms, where `load_facts` took 40.
