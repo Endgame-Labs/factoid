@@ -548,6 +548,17 @@ class Store:
         found = [r["id"] for r in rows]
         return rows, self.quotes_of(found), self.mentions_of(found)
 
+    def fact_keys(self, ids: Iterable[str]) -> list[Any]:
+        """What orders and counts these facts, without the rest of their rows, in one query: each fact's `id`, `class`,
+        `status`, `document_id`, `source_datetime`, and `extracted_at` as stored, and `said_last`, the greatest
+        `said_at` of its quotes as text (None when none has one). In the order of `ids`, each once, leaving out an id
+        with no fact."""
+        ids = list(dict.fromkeys(ids))
+        rows = {r["id"]: r for r in self._in(
+            "select f.id, f.class, f.status, f.document_id, f.source_datetime, f.extracted_at, max(q.said_at) as "
+            "said_last from facts f left join quotes q on q.fact_id = f.id where f.id in ({ids}) group by f.id", ids)}
+        return [rows[i] for i in ids if i in rows]
+
     def relations(self, fact_id: str) -> list[Any]:
         return self.query("select * from relations where fact_id = ? or other_id = ? order by rowid",
                           (fact_id, fact_id))
