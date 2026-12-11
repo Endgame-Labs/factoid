@@ -338,7 +338,7 @@ class Fact(Registered, ModelCalls):
             before = self.document.text_before(self)
             if before:
                 state["text_before_passages"] = before
-        titles = current().store.document_titles(list({f.document_id for f in self.similar if f.document_id}))
+        titles = current().document_titles(f.document_id for f in self.similar)
         state["similar_stored_facts"] = [
             {"text": f.text, "source": titles.get(f.document_id),
              "date": _fmt(f.valid_from or f.source_datetime)}
@@ -530,7 +530,7 @@ class Fact(Registered, ModelCalls):
                 text = text.replace(marker, "[redacted]")
             return text
 
-        titles = app.store.document_titles(list({f.document_id for f in [self, *candidates] if f.document_id}))
+        titles = app.document_titles(f.document_id for f in [self, *candidates])
         new_fact = {"text": shown(self.text), "date": _fmt(self.valid_from or self.source_datetime),
                     "source": titles.get(self.document_id)}
 

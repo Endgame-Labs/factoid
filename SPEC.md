@@ -2495,8 +2495,9 @@ All dates are 2026-11-13 unless noted.
        at a time: a hit list is at most 15 facts, so loading the ones past the stopping point costs less than a round
        trip each.
      - Resolve and the evals read the titles of the documents they show the decision model with
-       `Store.document_titles(ids)`, a new `Store` method, in one query, where they read one document row per stored
-       fact shown.
+       `app.document_titles(ids)`, in one query through `Store.document_titles`, a new `Store` method, where they read
+       one document row per stored fact shown. A store that does not subclass `Store` and lacks it is read one document
+       row at a time, as before, the way a search reads contradictions from a store with no `relations_of`.
      - A Postgres write runs in a psycopg pipeline: its begin, lock, statements, and commit go out together, and it
        waits for answers once, at its end or where it reads rows. Saving a fact no longer reads its `created_at` first:
        `_replace` keeps that column from the row it replaces, and on Postgres the delete and insert are one statement.

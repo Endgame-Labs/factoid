@@ -1302,7 +1302,16 @@ class Factoid:
         return [{**dict(r), "data": json.loads(r["data"] or "{}")} for r in rows]
 
     def document_title(self, document_id: str | None) -> str | None:
-        return self.store.document_titles([document_id]).get(document_id) if document_id else None
+        return self.document_titles([document_id]).get(document_id)
+
+    def document_titles(self, ids: Iterable[str | None]) -> dict[str, str | None]:
+        """Each stored document's title, or its uri when it has none, by id, read together."""
+        ids = list(dict.fromkeys(i for i in ids if i))
+        batch = getattr(self.store, "document_titles", None)  # a store that does not subclass Store may lack it
+        if batch:
+            return batch(ids)
+        rows = [self.store.document_row(i) for i in ids]
+        return {r["id"]: r["title"] or r["uri"] for r in rows if r is not None}
 
     @activates
     def similar_entities(self, text: str, limit: int = 5) -> list[Any]:

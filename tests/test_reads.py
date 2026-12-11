@@ -100,6 +100,28 @@ def test_stats_holds_at_most_500_facts_at_a_time(make_app, fake, monkeypatch):
     assert sum(loaded) == 501 and max(loaded) <= 500
 
 
+def test_resolve_shows_titles_from_a_store_with_no_document_titles(make_app, fake):
+    app, result = _app(make_app, fake)
+
+    class OlderStore:
+        """A store that does not subclass Store, written before document_titles."""
+
+        def __init__(self, inner):
+            self.inner = inner
+
+        def __getattr__(self, name):
+            if name == "document_titles":
+                raise AttributeError(name)
+            return getattr(self.inner, name)
+
+    app.store = OlderStore(app.store)
+    app.ingest_text(TEXT.replace("$1M", "$4M"), document_type=Contract, uri="deals/renewal.txt",
+                    metadata={"signed_at": "2026-03-01T00:00:00Z"})
+    shown = {f["source"] for state, _ in fake.asked if "stored_facts" in state for f in state["stored_facts"].values()}
+    assert shown == {"deals/supply.txt", "deals/renewal.txt"}
+    assert app.document_title(result.document.id) == "deals/supply.txt"
+
+
 def test_search_reads_contradictions_from_a_store_with_no_relations_of(make_app, fake):
     app, result = _app(make_app, fake)
     cap, assign = result.facts
