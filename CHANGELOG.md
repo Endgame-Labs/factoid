@@ -2,6 +2,11 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
+## Unreleased
+
+- **A faster start.** `import factoid` no longer loads numpy or jinja2, so a script or tool that only reads facts starts
+  about 130 ms sooner. Each loads the first time it is needed: numpy for a vector, and jinja2 for a template.
+
 ## 0.1.39 (2026-12-10)
 
 - **Local ONNX NLI grounding check (#52).** `Nli` is now wired to local ONNX cross-encoders via `local/<model>` (for

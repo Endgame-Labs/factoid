@@ -2462,3 +2462,11 @@ All dates are 2026-11-13 unless noted.
        while keeping `5/5` real slip notes (Rune+Nli also `5/5` kept, `0` padded); `demo` held `0.8` on OpenAI (`0.8`
        to `0.6` on Jev); `diligence` scored `14/15` on OpenAI+Nli and Rune+Nli vs. `15/15` on OpenAI alone, confirming
        opt-in as the right default.
+176. Proposed (Dustin Larimer, 2026-12-11): `import factoid`, and an app that only reads facts, load neither numpy nor
+     jinja2. numpy loads when the local index or the call log first handles a vector, and jinja2 when a template is
+     first compiled. A built-in prompt compiles at its first render. A file named with `template(path)` still compiles
+     when its class is defined, so a syntax error in it still fails there (section 8). `local.py` keeps numpy at its
+     top: it loads only for a `local/` model, which needs numpy anyway. On a shared 4-core machine, base and branch
+     taking turns 40 times, `python -c "import factoid"` took 211 ms (median), where it took 346, and opening an app on
+     a SQLite project and reading 200 facts took 312 ms, where it took 441. `-X importtime` puts `factoid` at 162 ms,
+     where it was 266.
