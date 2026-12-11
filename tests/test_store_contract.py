@@ -901,6 +901,36 @@ def test_postgres_store_reads_again_after_the_server_drops_its_connections():
 
 
 @pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_store_closes_after_idle_read_connections_fail_to_close():
+    import psycopg
+
+    from factoid.postgres import _READERS, PostgresStore
+
+    class Broken:  # an idle read connection whose socket broke
+        closed = False
+
+        def close(self) -> None:
+            raise OSError("broken socket")
+
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    store = PostgresStore(PG_URL, schema=schema)
+    for _ in range(_READERS):
+        store._readers.get()
+        store._readers.put(Broken())
+    try:
+        with psycopg.connect(PG_URL, autocommit=True) as admin:  # as a server restart does
+            admin.execute("select pg_terminate_backend(%s, 5000)", (store._conn.info.backend_pid,))
+        with pytest.raises(psycopg.OperationalError):  # the read's own error, not the close's
+            store.one("select 1")
+        closer = threading.Thread(target=store.close, daemon=True)
+        closer.start()
+        closer.join(10)
+        assert not closer.is_alive()
+    finally:
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
 def test_postgres_index_shares_the_next_app_store_when_the_first_closed_before_a_search(monkeypatch, tmp_path):
     schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
     trips = _traced(monkeypatch, tmp_path / "trace")
