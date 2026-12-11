@@ -604,6 +604,22 @@ def test_postgres_index_on_the_store_database_and_schema_uses_the_store_connecti
 
 
 @pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_writes_take_one_round_trip_each(monkeypatch, tmp_path):
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    trips = _traced(monkeypatch, tmp_path / "trace")
+    app = _postgres_app(schema, tmp_path)  # set up: one round trip
+    try:
+        app.index.delete("facts", ["f0"])  # the index sets up, then deletes: two
+        _doc(app.store)
+        _fact(app.store, "f1", "Vega pays Orion.", entities=["e1", None])
+        app.index.upsert("facts", [{"id": "f1", "text": "Vega pays Orion", "vector": [1.0, 0.0]}])
+        assert trips() == (1, 6)
+    finally:
+        app.store.close()
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
 def test_postgres_index_shared_by_two_apps_keeps_working_when_the_first_store_closes(tmp_path):
     schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
     first = _postgres_app(schema, tmp_path)

@@ -414,8 +414,9 @@ class PostgresIndex(Index):
         if not values:
             return
         with self._lock:
-            db = self._db()
-            with db.transaction(), db.cursor() as cur:
+            db, store = self._db(), self._store
+            # On a store it shares, a store write, so it is one round trip, or part of the write under way.
+            with store.tx() if store is not None else db.transaction(), db.cursor() as cur:
                 cur.executemany(
                     "insert into index_rows (ns, id, text, attrs, vector) values (%s, %s, %s, %s, %s::vector) "
                     "on conflict (ns, id) do update set text = excluded.text, attrs = excluded.attrs, "
