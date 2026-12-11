@@ -1187,7 +1187,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   full text search) passes the index contract but is opt-in until an eval compares its ranking with BM25. Proposed
   (decision 168): with the store's URL and schema, it uses the store's connections while the store is open, and opens
   none of its own. Proposed (decision 170): a store's reads run on its own connection while no write holds it or waits
-  for it, and otherwise on up to four more, so reads overlap instead of taking turns.
+  for it, and otherwise on up to four more, so reads overlap instead of taking turns. Proposed (decision 171): a write
+  sends its statements together and waits for answers once, at its end or where it reads rows.
   `tests/test_store_contract.py` and `tests/test_index_contract.py` run each backend; Postgres runs when
   `FACTOID_TEST_POSTGRES_URL` is set.
 - **No document text** (decision 147, issue #22): `keep_document_text = False` keeps no document, chunk, revision, or
@@ -1447,8 +1448,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   the event has no such key, it keeps the end date the retracted fact gave it, so it can come back already past its
   end. A pair it was in that a `fact.settled` event since then says was settled by one of the facts that held it is
   open again, with a `fact.contradicted` event on each side, if the other side still stands.
-  The retract and its undo run in one `store.tx()`. A SQLite transaction inside another is part of it, and Postgres
-  nests one as a savepoint.
+  The retract and its undo run in one `store.tx()`. A transaction inside another is part of it, on SQLite and
+  Postgres.
 - **Witnesses** (decision 152). `mentions.document_id` names the document that gave a `context` mention;
   stores made before it get the column empty, and the owner's next save replaces those `context` mentions with its
   own. `store.withdraw` takes one document's quotes and context off a fact, and when that is the owner, the context
@@ -2415,3 +2416,29 @@ All dates are 2026-11-13 unless noted.
      seconds and one search 0.29, as before, and ten searches made at once took 0.60 seconds for the slowest and 0.42
      for the median, where they took 2.85 and 2.45. With six threads each reading for 50 ms at a time, a write waited at
      most 0.05 seconds, where it waited up to 1.48.
+171. Proposed (Dustin Larimer, 2026-12-11): ingest makes fewer round trips for each new fact on a remote Postgres.
+     Ingesting 20 made-up documents of 5 facts each, with repeats, contradictions, and supersessions among them, sent
+     about 92 statements and 90 round trips for each new fact, and took 12.8 seconds a document behind a proxy adding
+     18 ms each way. A first ingest of 40,000 records would take days. Five changes, none of which changes what is
+     stored or what a model is asked:
+     - `related_facts` and the similar facts that evals compare load their hits with `load_facts`, three queries for
+       all of them, and keep the same facts in the same order. This replaces decision 168's rule that they load one fact
+       at a time: a hit list is at most 15 facts, so loading the ones past the stopping point costs less than a round
+       trip each.
+     - Resolve and the evals read the titles of the documents they show the decision model with
+       `Store.document_titles(ids)`, one query, where they read one document row per stored fact shown.
+     - A Postgres write runs in a psycopg pipeline: its begin, lock, statements, and commit go out together, and it
+       waits for answers once, at its end or where it reads rows. Leaving the pipeline sends the rest of the buffer
+       before it reads, as a fetch does, so a write larger than the socket buffer does not stall; psycopg's
+       `Pipeline.sync()` does not, so Factoid never calls it. A write opened inside another is part of it, as in
+       SQLite, where Postgres made it a savepoint; no caller catches a failed inner write. Saving a fact no longer reads
+       its `created_at` first: `_replace` keeps that column from the row it replaces, and on Postgres the delete and
+       insert are one statement. `drop_context` reads what it deleted from the delete, since a pipelined statement has
+       no row count until the write ends.
+     - When a document's ingest ends, its pending facts take their statuses in one write, not one each.
+     - A `PostgresIndex` on the store's connection writes through the store's write: one round trip, or none of its
+       own inside a write under way. It takes the advisory lock, as store writes do. An index on another connection or
+       service writes as before, outside the store's write, so a slow index never holds the lock.
+     After them, each new fact took about 48 statements and 20 round trips, and a document 2.9 seconds. The rows stored,
+     index rows included, and every question asked of the stand-in models were the same before and after, on SQLite
+     and on Postgres.
