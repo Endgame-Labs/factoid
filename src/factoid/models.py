@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import numpy as np
 
 from .judge import Choice, Judgments, Noul, Question, Score, ScoreAnswer
 from .steps import current_step
@@ -425,6 +424,8 @@ class CallLog:
         data = response.get("data") if isinstance(response, dict) else None
         if not data or not all(isinstance(r, dict) and isinstance(r.get("embedding"), list) for r in data):
             return response, None
+        import numpy as np
+
         chunks: list[bytes] = []
         rows = []
         for row in data:
@@ -440,6 +441,8 @@ class CallLog:
         data = response.get("data")
         if not data or not all(isinstance(r, dict) and "embedding_f32_len" in r for r in data):
             return response
+        import numpy as np
+
         view = memoryview(blob)
         pos = 0
         rows = []

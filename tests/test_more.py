@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 
+import jinja2
 import pytest
 from click.testing import CliRunner
 
@@ -10,6 +14,7 @@ from factoid import Choice, Fact, Noul, ProseDocument, Raw, judge
 from factoid.cli import cli
 from factoid.document import ClassificationError, classify_raw
 from factoid.evals import aupr, fact_eval_chain, parse_vary, precision_at_recall, prf
+from factoid.templates import template
 from factoid.validity import validity
 
 
@@ -682,3 +687,28 @@ def test_a_model_error_carries_its_status_and_blames_the_key_only_on_401_and_403
         assert refused.status == status and "factoid keys set fireworks" in str(refused)
     assert failing(503).status == 503
     assert ModelError("no model is set").status is None
+
+
+def test_an_app_that_only_reads_facts_loads_neither_numpy_nor_jinja2(tmp_path):
+    reads = f"""
+import sys
+from factoid import Factoid, Settings
+
+class Project(Settings):
+    call_log = "none"
+
+app = Factoid(Project, root={str(tmp_path)!r})
+app.store.save_fact({{"id": "f1", "class": "Fact", "text": "Vega pays Orion.", "document_id": "d",
+                     "extracted_at": "2025-03-01T00:00:00.000000Z"}}, [], [])
+assert [f.id for f in app.list_facts()] == [f.id for f in app.load_facts(["f1"])] == ["f1"]
+print(sorted({{name.split(".")[0] for name in sys.modules}} & {{"numpy", "jinja2"}}))
+"""
+    done = subprocess.run([sys.executable, "-c", reads], capture_output=True, text=True, check=True,
+                          env={**os.environ, "FACTOID_HOME": str(tmp_path / "home")})
+    assert done.stdout.strip() == "[]"
+
+
+def test_a_template_file_with_a_syntax_error_fails_when_it_is_named(tmp_path):
+    (tmp_path / "bad.md").write_text("{% if %}")
+    with pytest.raises(jinja2.TemplateSyntaxError):
+        template(str(tmp_path / "bad.md"))
