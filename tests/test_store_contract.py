@@ -635,6 +635,30 @@ def test_postgres_index_first_used_inside_a_store_write(tmp_path):
 
 
 @pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_index_whose_setup_fails_stays_unshared():
+    from factoid.postgres import PostgresIndex, PostgresStore
+
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    store, index = PostgresStore(PG_URL, schema=schema), PostgresIndex(PG_URL, schema=schema)
+    execute, lock = store._conn.execute, index._lock
+
+    def no_pgvector(sql: str, *args: Any) -> Any:
+        if "create extension" in sql:
+            raise RuntimeError("extension vector is not available")
+        return execute(sql, *args)
+
+    store._conn.execute = no_pgvector
+    try:
+        with pytest.raises(RuntimeError, match="vector"):
+            index._share(store)
+        assert index._store is None and index._lock is lock
+    finally:
+        store._conn.execute = execute
+        store.close()
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
 def test_postgres_index_shared_by_two_apps_keeps_working_when_the_first_store_closes(tmp_path):
     schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
     first = _postgres_app(schema, tmp_path)
@@ -702,6 +726,32 @@ def test_postgres_write_far_larger_than_the_send_buffer_lands(tmp_path):
                 conn.execute("select pg_terminate_backend(%s)", (store._conn.info.backend_pid,))
         else:
             store.close()
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_write_raises_its_own_error_when_the_rollback_fails():
+    import psycopg
+
+    from factoid.postgres import PostgresStore
+
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    store = PostgresStore(PG_URL, schema=schema)
+    execute = store._conn.execute
+
+    def broken(sql: str, *args: Any) -> Any:  # the connection breaks as the write ends
+        if sql == "rollback":
+            raise psycopg.OperationalError("server closed the connection")
+        return execute(sql, *args)
+
+    try:
+        with pytest.raises(ValueError, match="the write's own"), store.tx():
+            store.set_cursor("a", 1)
+            store._conn.execute = broken
+            raise ValueError("the write's own error")
+    finally:
+        store._conn.execute = execute
+        store.close()
         _drop(schema)
 
 

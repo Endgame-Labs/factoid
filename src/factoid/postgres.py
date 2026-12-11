@@ -225,7 +225,8 @@ class PostgresStore(Store):
                 from psycopg.pq import TransactionStatus
 
                 if not self._conn.closed and self._conn.info.transaction_status != TransactionStatus.IDLE:
-                    self._conn.execute("rollback")
+                    with suppress(Exception):  # a connection that broke: the write's own error goes on
+                        self._conn.execute("rollback")
                 raise
 
     @contextmanager
@@ -360,8 +361,12 @@ class PostgresIndex(Index):
         with self._lock:
             self._forget_closed_store()
             if self._conn is None and self._store is None:
-                self._store, self._lock = store, store._lock
-                self._db()  # its setup is one string of many statements, which a pipelined write refuses
+                lock, self._store, self._lock = self._lock, store, store._lock
+                try:
+                    self._db()  # its setup is one string of many statements, which a pipelined write refuses
+                except BaseException:  # as pgvector missing: the index is left as it was, for the next app
+                    self._store, self._lock = None, lock
+                    raise
 
     def _forget_closed_store(self) -> None:
         """Every app built from one settings class shares its index, so the store it shares may be another app's,
