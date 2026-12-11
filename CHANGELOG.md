@@ -4,6 +4,14 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 
 ## Unreleased
 
+- **Faster ingest on a remote Postgres.** A new fact took about 92 statements and 90 round trips; it now takes about 48
+  and 20. Resolve and the evals load the stored facts they compare in three queries, not three per fact, and read
+  their documents' titles in one. A Postgres write sends its statements together and waits once, a document's new
+  facts take their statuses in one write, and a `PostgresIndex` on the store's connection writes as part of the store's
+  write. Behind a proxy adding 18 ms each way, 20 made-up documents of 5 facts took 2.9 seconds a document, where they
+  took 12.8. What is stored is the same. A Postgres write opened inside another is now part of it, not a savepoint, so
+  a failure inside it fails the whole write, and a statement's error shows at the write's next read or at its end. A
+  shared `PostgresIndex` sets up when the app opens, and its writes take the schema's write lock.
 - **Postgres reads run side by side.** A Postgres store reads on its own connection while no write holds it or waits for
   it, and otherwise on up to four more, so reads in one process no longer take turns, and a search no longer waits for a
   write in another thread. One thread alone opens no other connection. Behind a proxy adding 18 ms each way, ten

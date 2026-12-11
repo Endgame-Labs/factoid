@@ -969,7 +969,8 @@ Factoid creates the schema (`factoid` unless you name one) and its tables on fir
 
 Postgres holds the same tables as SQLite: documents, facts, quotes, mentions, entities, relations, and the event log.
 Every write takes a lock for the schema before it starts, so writes from all processes apply one at a time. Each write
-is short, and model calls happen outside it, so ingest from several processes still runs side by side. Events are
+is short, and model calls happen outside it, so ingest from several processes still runs side by side. A write sends
+its statements together and waits for the server once, or again only where it reads rows. Events are
 numbered under the same lock, so an export never skips an event that committed late, and two runs of one export take
 turns. A store reads on its own connection while no write holds it or waits for it, and otherwise on one of up to four
 more, so a read never waits for a write. An export holds one more while it runs. The call cache (`.factoid/calls.db`)

@@ -338,9 +338,9 @@ class Fact(Registered, ModelCalls):
             before = self.document.text_before(self)
             if before:
                 state["text_before_passages"] = before
-        app = current()
+        titles = current().document_titles(f.document_id for f in self.similar)
         state["similar_stored_facts"] = [
-            {"text": f.text, "source": app.document_title(f.document_id),
+            {"text": f.text, "source": titles.get(f.document_id),
              "date": _fmt(f.valid_from or f.source_datetime)}
             for f in self.similar
         ]
@@ -530,14 +530,15 @@ class Fact(Registered, ModelCalls):
                 text = text.replace(marker, "[redacted]")
             return text
 
+        titles = app.document_titles(f.document_id for f in [self, *candidates])
         new_fact = {"text": shown(self.text), "date": _fmt(self.valid_from or self.source_datetime),
-                    "source": app.document_title(self.document_id)}
+                    "source": titles.get(self.document_id)}
 
         def ask(group: list[Fact], make: Any) -> list[Any]:
             keys = [f"F{i + 1}" for i in range(len(group))]
             state = {"new_fact": new_fact, "stored_facts": {
                 key: {"text": shown(other.text), "date": _fmt(other.valid_from or other.source_datetime),
-                      "source": app.document_title(other.document_id)} for key, other in zip(keys, group)}}
+                      "source": titles.get(other.document_id)} for key, other in zip(keys, group)}}
             judgments = app.client.ask(state, {key: make(key) for key in keys})
             return [judgments[key] for key in keys]
 
@@ -556,7 +557,7 @@ class Fact(Registered, ModelCalls):
                     """Each pair is asked alone, the way the check was measured (decision 161)."""
                     state = {"new_fact": new_fact, "stored_facts": {"F1": {
                         "text": shown(other.text), "date": _fmt(other.valid_from or other.source_datetime),
-                        "source": app.document_title(other.document_id)}}}
+                        "source": titles.get(other.document_id)}}}
                     asked = {name: Noul(text.format(key="F1")) for name, text in checks.items()}
                     asked["part"] = Noul(klass.contradiction_check_part.format(key="F1"))
                     got = app.client.ask(state, asked)
@@ -576,7 +577,7 @@ class Fact(Registered, ModelCalls):
                         keys = [f"F{i + 1}" for i in range(len(group))]
                         state = {"new_fact": new_fact, "stored_facts": {
                             key: {"text": shown(other.text), "date": _fmt(other.valid_from or other.source_datetime),
-                                  "source": app.document_title(other.document_id)} for key, other in zip(keys, group)}}
+                                  "source": titles.get(other.document_id)} for key, other in zip(keys, group)}}
                         asked = {}
                         for key in keys:
                             asked[key] = Noul(klass.resolve_verify_question.format(key=key))

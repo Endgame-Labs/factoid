@@ -209,9 +209,28 @@ class PostgresStore(Store):
 
     @contextmanager
     def tx(self) -> Iterator[Any]:
-        with self._lock, self._conn.transaction():
-            self._conn.execute("select pg_advisory_xact_lock(%s)", (self._write_key,))
-            yield self.db
+        """A write's statements are sent together, in a pipeline, and Postgres answers them in one round trip at the
+        end, or sooner when the write reads rows. A transaction opened inside another is part of it."""
+        with self._lock:
+            if self._conn.pgconn.pipeline_status:  # this thread's write is under way
+                yield self.db
+                return
+            try:
+                with self._conn.pipeline():  # leaving it sends what is left before it reads, as a fetch does
+                    self._conn.execute("begin")
+                    self._conn.execute("select pg_advisory_xact_lock(%s)", (self._write_key,))
+                    yield self.db
+                    self._conn.execute("commit")
+            except BaseException:
+                from psycopg.pq import TransactionStatus
+
+                if not self._conn.closed and self._conn.info.transaction_status != TransactionStatus.IDLE:
+                    try:
+                        self._conn.execute("rollback")
+                    except Exception:  # closed, so nothing commits on it later: the write's own error goes on
+                        with suppress(Exception):
+                            self._conn.close()
+                raise
 
     @contextmanager
     def _reading(self) -> Iterator[Any]:
@@ -270,12 +289,15 @@ class PostgresStore(Store):
             return _Db(conn).execute(sql, params).fetchone()
 
     def _replace(self, db: Any, table: str, columns: Iterable[str], key: Iterable[str],
-                 rows: list[tuple[Any, ...]]) -> None:
+                 rows: list[tuple[Any, ...]], keep: tuple[str, ...] = ()) -> None:
         columns, key = tuple(columns), tuple(key)
         where = " and ".join(f"{k} = ?" for k in key)
         at = [columns.index(k) for k in key]
-        db.executemany(f"delete from {table} where {where}", [tuple(row[i] for i in at) for row in rows])
-        db.executemany(f"insert into {table} ({', '.join(columns)}) values ({','.join('?' * len(columns))})", rows)
+        values = ", ".join(f"coalesce((select {c} from gone), ?)" if c in keep else "?" for c in columns)
+        # One statement a row. Counting the deleted rows ends the delete before the insert, which the key needs.
+        db.executemany(f"with gone as (delete from {table} where {where} returning *) insert into {table} "
+                       f"({', '.join(columns)}) select {values} where (select count(*) from gone) >= 0",
+                       [(*(row[i] for i in at), *row) for row in rows])
 
     def _insert_ignore(self, db: Any, table: str, columns: Iterable[str], rows: list[tuple[Any, ...]]) -> None:
         columns = tuple(columns)
@@ -319,8 +341,8 @@ class PostgresIndex(Index):
 
     The URL works as for `factoid.stores.Postgres`: `url`, or the `env` variable, or libpq's own variables. It connects
     on first use, so a `settings.py` that names it can be imported without a database. With a Postgres store of the
-    same URL and schema, it uses the store's connections instead of opening its own: it writes on the store's own,
-    under its lock, and reads on whichever of them is free."""
+    same URL and schema, it uses the store's connections instead of opening its own: it sets up when the app opens,
+    writes through the store's writes, and reads on whichever of them is free."""
 
     def __init__(self, url: str | None = None, *, schema: str = "factoid", env: str = "FACTOID_POSTGRES_URL"):
         if not _SCHEMA_NAME.fullmatch(schema):
@@ -334,8 +356,8 @@ class PostgresIndex(Index):
         return f"PostgresIndex(schema={self.schema!r})"
 
     def _share(self, store: Any) -> None:
-        """Use the store's connections from first use on, when it is the same database and schema, until the store is
-        closed."""
+        """Use the store's connections, when it is the same database and schema, until the store is closed. The index
+        sets up now, as the app opens, so it never sets up inside a write."""
         if not isinstance(store, PostgresStore) or \
                 (store.url, store.schema) != (self.url or os.environ.get(self.env, ""), self.schema):
             return
@@ -343,7 +365,12 @@ class PostgresIndex(Index):
             if self._store is not None and self._store._conn.closed:  # closed, or dropped as by a server restart
                 self._conn = self._store = None
             if self._conn is None and self._store is None:
-                self._store, self._lock = store, store._lock
+                lock, self._store, self._lock = self._lock, store, store._lock
+                try:
+                    self._db()  # its setup is one string of many statements, which a pipelined write refuses
+                except BaseException:  # as pgvector missing: the index is left as it was, for the next app
+                    self._store, self._lock = None, lock
+                    raise
 
     def _forget_closed_store(self) -> None:
         """Every app built from one settings class shares its index, so the store it shares may be another app's,
@@ -399,8 +426,9 @@ class PostgresIndex(Index):
         if not values:
             return
         with self._lock:
-            db = self._db()
-            with db.transaction(), db.cursor() as cur:
+            db, store = self._db(), self._store
+            # On a store it shares, a store write, so it is one round trip, or part of the write under way.
+            with store.tx() if store is not None else db.transaction(), db.cursor() as cur:
                 cur.executemany(
                     "insert into index_rows (ns, id, text, attrs, vector) values (%s, %s, %s, %s, %s::vector) "
                     "on conflict (ns, id) do update set text = excluded.text, attrs = excluded.attrs, "

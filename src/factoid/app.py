@@ -329,10 +329,13 @@ class Factoid:
         for change in self._later_changes.pop(document_id, []):
             change()
         pending = self._pending.pop(document_id, [])
-        rows = {r["id"]: r for r in self.store.fact_rows([f.id for f in pending])}
-        for fact in pending:
-            if fact.id in rows and rows[fact.id]["status"] == "pending":  # a later fact may have changed it
-                self.store.set_fields(fact.id, status=fact.status)
+        if not pending:
+            return
+        with self.store.tx():
+            rows = {r["id"]: r for r in self.store.fact_rows([f.id for f in pending])}
+            for fact in pending:
+                if fact.id in rows and rows[fact.id]["status"] == "pending":  # a later fact may have changed it
+                    self.store.set_fields(fact.id, status=fact.status)
 
     def _roll_back(self, document_id: str) -> None:
         """The ingest failed or was stopped: its new facts are replaced, none of their changes is made, and a document
@@ -1299,10 +1302,16 @@ class Factoid:
         return [{**dict(r), "data": json.loads(r["data"] or "{}")} for r in rows]
 
     def document_title(self, document_id: str | None) -> str | None:
-        if not document_id:
-            return None
-        row = self.store.document_row(document_id)
-        return (row["title"] or row["uri"]) if row else None
+        return self.document_titles([document_id]).get(document_id)
+
+    def document_titles(self, ids: Iterable[str | None]) -> dict[str, str | None]:
+        """Each stored document's title, or its uri when it has none, by id, read together."""
+        ids = list(dict.fromkeys(i for i in ids if i))
+        batch = getattr(self.store, "document_titles", None)  # a store that does not subclass Store may lack it
+        if batch:
+            return batch(ids)
+        rows = [self.store.document_row(i) for i in ids]
+        return {r["id"]: r["title"] or r["uri"] for r in rows if r is not None}
 
     @activates
     def similar_entities(self, text: str, limit: int = 5) -> list[Any]:
@@ -1355,9 +1364,8 @@ class Factoid:
         revising = set(self._revising.get(fact.document_id or "", {}).values())
         hits = self.index.hybrid(self.ns("facts"), fact.text, vector, limit, filters={"document_id": fact.document_id})
         out = []
-        for fact_id, _ in hits:
-            other = None if fact_id in revising else self.load_fact(fact_id)
-            if other is not None and other.status in ("current", "contradicted", "pending"):  # its own document's
+        for other in self.load_facts(fact_id for fact_id, _ in hits if fact_id not in revising):
+            if other.status in ("current", "contradicted", "pending"):  # its own document's
                 out.append(other)
                 if len(out) == limit:
                     break
@@ -1373,11 +1381,8 @@ class Factoid:
                                  filters={"entity_ids": entity_ids} if entity_ids else None)
         out = []
         same_document = 0
-        for fact_id, _ in hits:
-            if fact_id == fact.id:
-                continue
-            other = self.load_fact(fact_id)
-            if other is None or other.status not in ("current", "contradicted", "pending"):
+        for other in self.load_facts(fact_id for fact_id, _ in hits if fact_id != fact.id):
+            if other.status not in ("current", "contradicted", "pending"):
                 continue
             if other.status == "pending" and other.document_id != fact.document_id:  # another ingest's, not yet in
                 continue
