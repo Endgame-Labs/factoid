@@ -174,10 +174,14 @@ class Store:
                    (_now(), type_, subject, json.dumps(data, default=str)))
 
     def _replace(self, db: Any, table: str, columns: Iterable[str], key: Iterable[str],
-                 rows: list[tuple[Any, ...]]) -> None:
-        """Insert rows, first removing any row with the same key (SQLite's `insert or replace`)."""
+                 rows: list[tuple[Any, ...]], keep: tuple[str, ...] = ()) -> None:
+        """Insert rows, first removing any row with the same key (SQLite's `insert or replace`). A column in `keep`
+        takes the removed row's value, if there was one."""
         columns = tuple(columns)
-        db.executemany(f"insert or replace into {table} ({', '.join(columns)}) values ({_marks(len(columns))})", rows)
+        where = " and ".join(f"{k} = ?{columns.index(k) + 1}" for k in key)
+        values = ", ".join(f"coalesce((select {c} from {table} where {where}), ?{n})" if c in keep else f"?{n}"
+                           for n, c in enumerate(columns, 1))
+        db.executemany(f"insert or replace into {table} ({', '.join(columns)}) values ({values})", rows)
 
     def _insert_ignore(self, db: Any, table: str, columns: Iterable[str], rows: list[tuple[Any, ...]]) -> None:
         """Insert rows, skipping any whose key is already stored."""
@@ -334,7 +338,6 @@ class Store:
         documents = sorted({row["document_id"], *(q["document_id"] for q in quotes)})
         marks = _marks(len(documents))
         with self.tx() as db:
-            before = db.execute("select created_at from facts where id = ?", (row["id"],)).fetchone()
             self._replace(
                 db, "facts",
                 ("id", "class", "text", "document_id", "chunk_id", "status", "traits", "trait_scores", "valid_from",
@@ -346,7 +349,8 @@ class Store:
                   json.dumps(row.get("trait_scores") or {}), row.get("valid_from"), row.get("expires"),
                   row.get("valid_until"), json.dumps(row.get("lifetime")) if row.get("lifetime") else None,
                   row.get("source_datetime"), row["extracted_at"], json.dumps(row.get("scores") or {}),
-                  row.get("fingerprint"), before["created_at"] if before else stamp, stamp)],
+                  row.get("fingerprint"), stamp, stamp)],
+                keep=("created_at",),
             )
             db.execute("update facts set revision = (select count(*) from revisions where document_id = ?) "
                        "where id = ?", (row["document_id"], row["id"]))
@@ -455,10 +459,14 @@ class Store:
     def drop_context(self, fact_id: str, document_id: str | None, entity_ids: list[str]) -> None:
         """Take the `context` mentions of these entities that a document gave off a stored fact, with a `fact.updated`
         event if any left. One with no `document_id` counts as the fact's own document's."""
+        if not entity_ids:
+            return
         with self.tx() as db:
-            dropped = [entity_id for entity_id in entity_ids if db.execute(
-                "delete from mentions where fact_id = ? and role = 'context' and entity_id = ? and "
-                "(document_id = ? or document_id is null)", (fact_id, entity_id, document_id)).rowcount]
+            gone = {r["entity_id"] for r in db.execute(
+                f"delete from mentions where fact_id = ? and role = 'context' and entity_id in "
+                f"({_marks(len(entity_ids))}) and (document_id = ? or document_id is null) returning entity_id",
+                (fact_id, *entity_ids, document_id)).fetchall()}
+            dropped = [entity_id for entity_id in entity_ids if entity_id in gone]
             if dropped:
                 self.event(db, "fact.updated", fact_id, context_dropped=dropped, document_id=document_id)
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import sqlite3
 import threading
 import uuid
@@ -633,6 +634,34 @@ def test_postgres_store_closes_after_a_write_on_another_thread_ends(tmp_path):
         closer.join()
         assert closed.is_set()
     finally:
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_write_far_larger_than_the_send_buffer_lands(tmp_path):
+    """A write's statements are sent together. With a small client send buffer, a write of about 1 MB must reach the
+    server whole before the client waits for an answer, or both sides wait for each other."""
+    import psycopg
+
+    from factoid.postgres import PostgresStore
+
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    store = PostgresStore(PG_URL, schema=schema)
+    sock = socket.socket(fileno=store._conn.pgconn.socket)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
+    sock.detach()
+    write = threading.Thread(target=_doc, args=(store,), kwargs={"text": "Vega pays Orion. " * 30_000}, daemon=True)
+    write.start()
+    write.join(20)
+    try:
+        assert not write.is_alive()
+        assert len(store.document_text("doc_1")) == 510_000
+    finally:
+        if write.is_alive():  # free the schema's locks, so it can be dropped
+            with psycopg.connect(PG_URL, autocommit=True) as conn:
+                conn.execute("select pg_terminate_backend(%s)", (store._conn.info.backend_pid,))
+        else:
+            store.close()
         _drop(schema)
 
 

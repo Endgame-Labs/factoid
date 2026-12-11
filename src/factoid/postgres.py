@@ -209,9 +209,24 @@ class PostgresStore(Store):
 
     @contextmanager
     def tx(self) -> Iterator[Any]:
-        with self._lock, self._conn.transaction():
-            self._conn.execute("select pg_advisory_xact_lock(%s)", (self._write_key,))
-            yield self.db
+        """A write's statements are sent together, in a pipeline, and Postgres answers them in one round trip at the
+        end, or sooner when the write reads rows. A transaction opened inside another is part of it."""
+        with self._lock:
+            if self._conn.pgconn.pipeline_status:  # this thread's write is under way
+                yield self.db
+                return
+            try:
+                with self._conn.pipeline():  # leaving it sends what is left before it reads, as a fetch does
+                    self._conn.execute("begin")
+                    self._conn.execute("select pg_advisory_xact_lock(%s)", (self._write_key,))
+                    yield self.db
+                    self._conn.execute("commit")
+            except BaseException:
+                from psycopg.pq import TransactionStatus
+
+                if not self._conn.closed and self._conn.info.transaction_status != TransactionStatus.IDLE:
+                    self._conn.execute("rollback")
+                raise
 
     @contextmanager
     def _reading(self) -> Iterator[Any]:
@@ -269,12 +284,15 @@ class PostgresStore(Store):
             return _Db(conn).execute(sql, params).fetchone()
 
     def _replace(self, db: Any, table: str, columns: Iterable[str], key: Iterable[str],
-                 rows: list[tuple[Any, ...]]) -> None:
+                 rows: list[tuple[Any, ...]], keep: tuple[str, ...] = ()) -> None:
         columns, key = tuple(columns), tuple(key)
         where = " and ".join(f"{k} = ?" for k in key)
         at = [columns.index(k) for k in key]
-        db.executemany(f"delete from {table} where {where}", [tuple(row[i] for i in at) for row in rows])
-        db.executemany(f"insert into {table} ({', '.join(columns)}) values ({','.join('?' * len(columns))})", rows)
+        values = ", ".join(f"coalesce((select {c} from gone), ?)" if c in keep else "?" for c in columns)
+        # One statement a row. Counting the deleted rows ends the delete before the insert, which the key needs.
+        db.executemany(f"with gone as (delete from {table} where {where} returning *) insert into {table} "
+                       f"({', '.join(columns)}) select {values} where (select count(*) from gone) >= 0",
+                       [(*(row[i] for i in at), *row) for row in rows])
 
     def _insert_ignore(self, db: Any, table: str, columns: Iterable[str], rows: list[tuple[Any, ...]]) -> None:
         columns = tuple(columns)
