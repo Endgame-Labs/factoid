@@ -603,3 +603,90 @@ def test_repair_and_repair_together_keep_more_than_six_split_sentences(make_app,
         batched = Fact.repair_together([f1, f2], [res, res])
     assert len(batched[0]) == 11
     assert len(batched[1]) == 8
+
+
+# -- #63: calibrated per-model floors and targets for openai/gpt-6-luna -------------------------------------
+
+
+def test_openai_gpt_6_luna_has_calibrated_floors_and_targets():
+    from factoid.fact_evals import DecisionFloors
+
+    floors, targets = DecisionFloors().floors_for("openai/gpt-6-luna")
+    assert floors["grounded"] == 0.45
+    assert floors["attribution"] == 0.05
+    assert floors["self_contained"] == 0.02
+    assert floors["atomic"] == 0.05
+    assert floors["useful"] == 0.10
+    assert targets["self_contained"] == 0.15
+
+    # Project overrides still win over per-model defaults.
+    custom_floors, custom_targets = DecisionFloors(atomic=0.3, targets={"self_contained": 0.4}).floors_for(
+        "openai/gpt-6-luna")
+    assert custom_floors["atomic"] == 0.3
+    assert custom_targets["self_contained"] == 0.4
+
+
+# -- #52: local ONNX Nli grounding step ---------------------------------------------------------------------
+
+
+def test_nli_fact_eval_pass_fail_repair_and_skip(make_app, fake):
+    from factoid.fact import Quote
+    from factoid.fact_evals import Nli
+    from factoid.models import Model, check_models
+
+    # Provider validation allows local/<model> for nli and rejects providers that cannot serve it.
+    assert check_models({"nli": Model("local/Xenova/nli-deberta-v3-base")}) == []
+    assert check_models({"nli": Model("openai/gpt-6-luna")})
+
+    app = make_app(documents=[], entities=[], facts=[])
+    with app.active():
+        fact = Fact("Coinmara Inc was sold.", quotes=[Quote("d1", 0, 0, 20, "Coinmara Inc | $15k | None")])
+
+        # Without an nli model configured, Nli skips cleanly.
+        skipped = Nli().check(fact)
+        assert skipped.passed and skipped.skipped
+
+        # With an nli model configured, low entailment fails and triggers trim repair (near_miss=True).
+        fake.models["nli"] = Model("local/Xenova/nli-deberta-v3-base")
+        seen: list[tuple[str, str]] = []
+
+        def fake_nli(premise: str, hypothesis: str) -> dict[str, float]:
+            seen.append((premise, hypothesis))
+            if "sold" in hypothesis:
+                return {"entailment": 0.01, "neutral": 0.09, "contradiction": 0.90}
+            return {"entailment": 0.98, "neutral": 0.01, "contradiction": 0.01}
+
+        fake.nli = fake_nli  # type: ignore[attr-defined]
+        failed = Nli().check(fact)
+        assert not failed.passed and failed.failed == ["entailment"] and failed.near_miss is True
+        assert failed.scores["entailment"] == 0.01
+        assert seen[-1][0] == "Coinmara Inc | $15k | None"
+
+        hard_fail = Nli(repair=False).check(fact)
+        assert not hard_fail.passed and hard_fail.near_miss is False
+
+        ok_fact = Fact("Coinmara Inc was valued at $15k.", quotes=[Quote("d1", 0, 0, 20, "Coinmara Inc | $15k | None")])
+        passed = Nli().check(ok_fact)
+        assert passed.passed and passed.scores["entailment"] == 0.98
+
+
+def test_model_client_nli_routes_to_local_and_caches(monkeypatch):
+    from factoid import CallLog, Model
+    from factoid.models import Meter, ModelClient
+
+    calls: list[tuple[str, str, str]] = []
+
+    def stub_nli(name: str, premise: str, hypothesis: str) -> dict[str, float]:
+        calls.append((name, premise, hypothesis))
+        return {"entailment": 0.95, "neutral": 0.04, "contradiction": 0.01}
+
+    import factoid.local as local_mod
+
+    monkeypatch.setattr(local_mod, "installed", lambda: True)
+    monkeypatch.setattr(local_mod, "nli", stub_nli)
+    client = ModelClient({"nli": Model("local/Xenova/nli-deberta-v3-base")}, CallLog(None), Meter(), replay=True)
+    first = client.nli("The sky is blue.", "The sky is blue.")
+    second = client.nli("The sky is blue.", "The sky is blue.")
+    assert first == second == {"entailment": 0.95, "neutral": 0.04, "contradiction": 0.01}
+    assert len(calls) == 1  # second call replayed from CallLog
+    assert calls[0] == ("Xenova/nli-deberta-v3-base", "The sky is blue.", "The sky is blue.")
