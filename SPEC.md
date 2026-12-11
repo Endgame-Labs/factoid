@@ -1188,7 +1188,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   (decision 168): with the store's URL and schema, it uses the store's connections while the store is open, and opens
   none of its own. Proposed (decision 170): a store's reads run on its own connection while no write holds it or waits
   for it, and otherwise on up to four more, so reads overlap instead of taking turns. Proposed (decision 171): a write
-  sends its statements together and waits for answers once, at its end or where it reads rows.
+  sends its statements together and waits for answers once, at its end or where it reads rows, and a shared index sets
+  up when the app opens and writes through the store's write, under its lock.
   `tests/test_store_contract.py` and `tests/test_index_contract.py` run each backend; Postgres runs when
   `FACTOID_TEST_POSTGRES_URL` is set.
 - **No document text** (decision 147, issue #22): `keep_document_text = False` keeps no document, chunk, revision, or
@@ -1448,8 +1449,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   the event has no such key, it keeps the end date the retracted fact gave it, so it can come back already past its
   end. A pair it was in that a `fact.settled` event since then says was settled by one of the facts that held it is
   open again, with a `fact.contradicted` event on each side, if the other side still stands.
-  The retract and its undo run in one `store.tx()`. A transaction inside another is part of it, on SQLite and
-  Postgres.
+  The retract and its undo run in one `store.tx()`. A transaction inside another is part of it. On Postgres a
+  failure inside it fails the whole write (proposed, decision 171).
 - **Witnesses** (decision 152). `mentions.document_id` names the document that gave a `context` mention;
   stores made before it get the column empty, and the owner's next save replaces those `context` mentions with its
   own. `store.withdraw` takes one document's quotes and context off a fact, and when that is the owner, the context
@@ -2426,19 +2427,33 @@ All dates are 2026-11-13 unless noted.
        at a time: a hit list is at most 15 facts, so loading the ones past the stopping point costs less than a round
        trip each.
      - Resolve and the evals read the titles of the documents they show the decision model with
-       `Store.document_titles(ids)`, one query, where they read one document row per stored fact shown.
+       `Store.document_titles(ids)`, a new `Store` method, in one query, where they read one document row per stored
+       fact shown.
      - A Postgres write runs in a psycopg pipeline: its begin, lock, statements, and commit go out together, and it
-       waits for answers once, at its end or where it reads rows. Leaving the pipeline sends the rest of the buffer
-       before it reads, as a fetch does, so a write larger than the socket buffer does not stall; psycopg's
-       `Pipeline.sync()` does not, so Factoid never calls it. A write opened inside another is part of it, as in
-       SQLite, where Postgres made it a savepoint; no caller catches a failed inner write. Saving a fact no longer reads
-       its `created_at` first: `_replace` keeps that column from the row it replaces, and on Postgres the delete and
-       insert are one statement. `drop_context` reads what it deleted from the delete, since a pipelined statement has
-       no row count until the write ends.
-     - When a document's ingest ends, its pending facts take their statuses in one write, not one each.
+       waits for answers once, at its end or where it reads rows. Saving a fact no longer reads its `created_at` first:
+       `_replace` keeps that column from the row it replaces, and on Postgres the delete and insert are one statement.
+       `drop_context` reads what it deleted from the delete, since a pipelined statement has no row count until the
+       write ends.
+     - When a document's ingest ends, its pending facts take their statuses in one write, not one each, and in none
+       when it has no new facts.
      - A `PostgresIndex` on the store's connection writes through the store's write: one round trip, or none of its
-       own inside a write under way. It takes the advisory lock, as store writes do. An index on another connection or
-       service writes as before, outside the store's write, so a slow index never holds the lock.
+       own inside a write under way. It sets up when the app opens, not on first use, because its setup is one string
+       of many statements, which a pipelined write refuses. An index on another connection or service writes as before,
+       outside the store's write, so a slow index never holds the lock.
+
+     Decisions for Kyle that come with them:
+     - A Postgres write opened inside another is part of it, not a savepoint. A failure inside it fails the whole
+       write, even when the code around the inner write catches it. SQLite differs: there a caught failure leaves the
+       inner write's earlier rows to commit with the outer one. No Factoid caller catches a failed inner write, but a
+       trait hook could.
+     - A failing statement's error shows at the write's next read or at its end, not at the statement. An inner write
+       that never reads cannot catch its own error.
+     - Index upserts on the store's connection take the schema's advisory lock, so they take turns with every write
+       from every process.
+     - Correctness depends on psycopg sending the whole buffer before it waits: leaving a pipeline and fetching rows do
+       (checked on psycopg 3.2.0, 3.2.10, and 3.3.9), and `Pipeline.sync()` does not, so Factoid never calls it. A test
+       sends a 1 MB statement through a 16 KB send buffer while another connection holds the write lock.
+
      After them, each new fact took about 48 statements and 20 round trips, and a document 2.9 seconds. The rows stored,
      index rows included, and every question asked of the stand-in models were the same before and after, on SQLite
      and on Postgres.
