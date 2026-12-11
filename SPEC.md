@@ -2450,6 +2450,8 @@ All dates are 2026-11-13 unless noted.
        that never reads cannot catch its own error.
      - Index upserts on the store's connection take the schema's advisory lock, so they take turns with every write
        from every process.
+     - A `PostgresIndex` that shares the store sets up as the app opens, so a database without pgvector, or a user who
+       may not create the extension, fails when the app opens, where it failed at the first search.
      - Correctness depends on psycopg sending the whole buffer before it waits: leaving a pipeline and fetching rows do
        (checked on psycopg 3.2.0, 3.2.10, and 3.3.9), and `Pipeline.sync()` does not, so Factoid never calls it. A test
        sends a 1 MB statement through a 16 KB send buffer while another connection holds the write lock.
