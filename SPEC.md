@@ -1566,7 +1566,7 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   supersession 1 of 2. Details are in `examples/legal/README.md`.
 - **Default decision model** (decision 139): `typesafe/jev-1.14.0`, in `settings.py`, the `jev` preset, and the
   example apps.
-- **PyPI:** 0.1.38 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
+- **PyPI:** 0.1.39 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
 - **Landing page** (decisions 124, 126, 131, 136, and 141): Jinja templates in `site/` with one shared header, nav, and
   footer, served by Flask while you work and built to self-contained static pages (`site/app.py`). Hosted on GitHub
   Pages at https://endgame-labs.github.io/factoid/; `.github/workflows/pages.yml` builds and publishes it on every
@@ -2457,4 +2457,8 @@ All dates are 2026-11-13 unless noted.
      - **Local CPU benchmarks (`Xenova/nli-deberta-v3-base`, quantized ONNX, 8.3 ms/pair):** `grounded_cases` 13/16
        alone (`0.812`, `7/7` supported claims at `0.983` to `0.998`, catching every padded/fabricated claim including
        the two Grace Liu slips that OpenAI `gpt-6-luna` missed, so `Nli` + OpenAI reaches `16/16` on `grounded_cases`),
-       and `#52` Coinmara table-header repro 2/2 (false `"sold"` claim `0.003` vs. valid holding `0.995`).
+       and `#52` Coinmara table-header repro 2/2 (false `"sold"` claim `0.003` vs. valid holding `0.995`). Live
+       end-to-end suites on `endgame-librarian.exe.xyz`: `slip_notes` with OpenAI dropped `padded_kept` from `3` to `0`
+       while keeping `5/5` real slip notes (Rune+Nli also `5/5` kept, `0` padded); `demo` held `0.8` on OpenAI (`0.8`
+       to `0.6` on Jev); `diligence` scored `14/15` on OpenAI+Nli and Rune+Nli vs. `15/15` on OpenAI alone, confirming
+       opt-in as the right default.

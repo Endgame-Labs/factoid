@@ -2,8 +2,21 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
-## Unreleased
+## 0.1.39 (2026-12-10)
 
+- **Local ONNX NLI grounding check (#52).** `Nli` is now wired to local ONNX cross-encoders via `local/<model>` (for
+  example `Model("local/Xenova/nli-deberta-v3-base")`), with no new dependencies beyond `factoid[local]`. Calls run on
+  CPU (~8.3 ms/pair), cache in `CallLog` at zero API cost, and remain opt-in when `models["nli"]` is unset. Failed
+  entailment checks trigger repair with `trim=True`, dropping `slip_notes` padded claims from 3 to 0 while keeping 5/5
+  real notes and reaching 16/16 on `grounded_cases` alongside OpenAI.
+- **Native server-side embeddings on `Turbopuffer` search and export.** `Turbopuffer(..., embed=...)` delegates
+  embedding on both writes and queries to Blowfish or turbopuffer without sending vectors over the wire (sending
+  `schema["text"]["embed"]` on writes and `["Embed", query]` on vector queries). `Settings.models["embed"]` is optional
+  when `search.server_embeds` is true.
+- **Calibrated OpenAI `gpt-6-luna` fact-eval floors (#63).** Added per-model `MODEL_FLOORS` and `MODEL_TARGETS` for
+  `openai/gpt-6-luna` because its Decisions API scores are tighter than Jev's, eliminating excessive near-miss repairs
+  (cutting `mediasum heldout` wall time from 18m50s to 6m06s while raising `facts@256` from 0.733 to 0.933, and raising
+  CUAD 10-contract F1 from 0.674 to 0.729).
 - **Load many facts by id.** `app.load_facts(ids)` returns the stored facts with those ids, in their order, in three
   queries for up to 500 facts, where `load_fact` for each makes three per fact. An id with no fact is left out.
 - **Fewer round trips on a remote Postgres.** Opening the Postgres store sends its setup in one round trip instead of
