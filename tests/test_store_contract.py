@@ -540,6 +540,64 @@ def test_export_runs_take_turns(opener):
     assert order == ["first in", "first out", "second in"]
 
 
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_export_lets_go_of_its_lock_behind_a_pooler(monkeypatch):
+    import psycopg
+
+    from factoid.postgres import PostgresStore
+
+    connect, schema = psycopg.connect, f"factoid_test_{uuid.uuid4().hex[:12]}"
+    servers = [connect(PG_URL, autocommit=True) for _ in range(2)]
+
+    class Pooled:
+        """A pooler in transaction mode: each statement outside a transaction runs on the next of its two server
+        connections, which stay open when the client closes."""
+
+        def __init__(self) -> None:
+            self.turn, self.pinned = 0, None
+
+        def __enter__(self) -> Pooled:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+        def execute(self, *args: Any) -> Any:
+            if self.pinned is None:
+                self.turn ^= 1
+            return (self.pinned or servers[self.turn]).execute(*args)
+
+        def transaction(self) -> Any:
+            from contextlib import contextmanager
+
+            @contextmanager
+            def pinned() -> Iterator[None]:
+                self.turn ^= 1
+                self.pinned = servers[self.turn]
+                try:
+                    with self.pinned.transaction():
+                        yield
+                finally:
+                    self.pinned = None
+            return pinned()
+
+    pooled, direct = PostgresStore(PG_URL, schema=schema), PostgresStore(PG_URL, schema=schema)
+    done = threading.Event()
+    try:
+        monkeypatch.setattr(psycopg, "connect", lambda *a, **k: Pooled())
+        with pooled.exporting("w"):
+            pass
+        monkeypatch.setattr(psycopg, "connect", connect)
+        threading.Thread(target=lambda: (direct.exporting("w").__enter__(), done.set()), daemon=True).start()
+        assert done.wait(5)  # the next run takes the lock
+    finally:
+        for conn in servers:
+            conn.close()
+        pooled.close()
+        direct.close()
+        _drop(schema)
+
+
 def _traced(monkeypatch: pytest.MonkeyPatch, path: Path) -> Callable[[], tuple[int, int]]:
     """Trace every psycopg connection made from here on. The function returned gives how many connections were made
     and how many round trips they made, each ended by the server's ReadyForQuery."""
@@ -645,14 +703,15 @@ def test_postgres_fact_parts_reuses_active_write_pipeline():
             yield
             events.append("pipeline_exit")
 
-        def execute(self, sql: str, params: Any) -> FakeResult:
-            events.append(sql.split("from ")[1].split()[0])
+        def execute(self, sql: str, params: Any = ()) -> FakeResult:
+            events.append(sql.split("from ")[1].split()[0] if "from " in sql else "path")
             if "from facts" in sql:
                 return FakeResult([{"id": "f1"}])
             return FakeResult([{"fact_id": "f1", "_n": 1}, {"fact_id": "f9", "_n": 2}])
 
     store = PostgresStore.__new__(PostgresStore)
-    for status, expected in [(0, ["pipeline_enter", "facts", "quotes", "mentions", "pipeline_exit"]),
+    store.schema = "factoid"
+    for status, expected in [(0, ["pipeline_enter", "path", "facts", "quotes", "mentions", "pipeline_exit"]),
                              (1, ["facts", "quotes", "mentions"])]:
         events.clear()
         conn = FakeConn(status)
@@ -1030,58 +1089,63 @@ def test_postgres_store_close_waits_for_reads_and_another_close_and_leaves_no_co
 
 
 @pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
-def test_postgres_store_reads_after_a_read_connection_fails_to_set_up(monkeypatch):
+def test_postgres_store_and_index_find_their_tables_on_sessions_a_pooler_hands_over(monkeypatch, tmp_path):
+    """A pooler in transaction mode may run each transaction on another server connection, whose session searches
+    elsewhere and holds no prepared statement: here every connection's session is reset so after each call."""
     import psycopg
 
-    from factoid.postgres import PostgresStore
+    from factoid.postgres import PostgresIndex
 
-    class Interrupted:
-        """A new connection whose search path is never set, as when its setup is interrupted."""
+    connect, made = psycopg.connect, []
+    monkeypatch.setattr(psycopg, "connect", lambda *a, **k: made.append(connect(*a, **k)) or made[-1])
 
-        def __init__(self, conn: Any) -> None:
-            self.conn = conn
+    def handed_over() -> None:
+        for conn in made:
+            if not conn.closed:
+                conn.pgconn.exec_(b"set search_path to public; deallocate all")  # unseen by the driver, as a pooler's
 
-        def __getattr__(self, name: str) -> Any:
-            return getattr(self.conn, name)
+    schema, own = (f"factoid_test_{uuid.uuid4().hex[:12]}" for _ in range(2))
+    app, index = _postgres_app(schema, tmp_path), PostgresIndex(PG_URL, schema=own)
+    inside, release = threading.Event(), threading.Event()
 
-        def execute(self, sql: str, *args: Any) -> Any:
-            if sql.startswith("set search_path"):
-                raise RuntimeError("interrupted")
-            return self.conn.execute(sql, *args)
-
-    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
-    store = PostgresStore(PG_URL, schema=schema)
-    connect, made, rows = psycopg.connect, [], []
-    inside, release, read = threading.Event(), threading.Event(), threading.Event()
-
-    def write() -> None:
-        with store.tx():
+    def write() -> None:  # holds the store's connection, so a read opens one of its own
+        with app.store.tx():
             inside.set()
-            release.wait()
+            release.wait(10)
 
-    def interrupted(*args: Any, **kwargs: Any) -> Any:
-        made.append(Interrupted(connect(*args, **kwargs)))
-        return made[-1]
-
-    def reads() -> None:  # on read connections, since the store's own is busy
-        monkeypatch.setattr(psycopg, "connect", interrupted)
-        with suppress(RuntimeError):
-            store.last_event()
-        monkeypatch.setattr(psycopg, "connect", connect)
-        rows.append(store.last_event())
-        read.set()
-
-    writer = threading.Thread(target=write)
     try:
-        writer.start()
-        assert inside.wait(10)
-        threading.Thread(target=reads, daemon=True).start()
-        assert read.wait(10) and rows == [0] and made[0].closed
+        _doc(app.store)
+        handed_over()
+        _fact(app.store, "f1", "Vega pays Orion.")
+        handed_over()
+        for _ in range(8):  # past the driver's threshold for preparing a statement
+            assert [fact.id for fact in app.load_facts(["f1"])] == ["f1"]
+            handed_over()
+        for shared in (app.index, index):  # on the store's connections, and on its own
+            handed_over()
+            shared.upsert("facts", [{"id": "f1", "text": "Vega pays", "vector": [1.0, 0.0]}])
+            handed_over()
+            assert shared.bm25("facts", "Vega", 5) == ["f1"]
+            handed_over()
+            assert shared.nearest("facts", [1.0, 0.0], 5) == ["f1"]
+            handed_over()
+            shared.delete("facts", ["f1"])
+        handed_over()
+        for _ in range(2):  # on a read connection, opened and then handed over
+            writer = threading.Thread(target=write)
+            writer.start()
+            assert inside.wait(10)
+            assert app.store.one("select count(*) as n from facts")["n"] == 1
+            release.set()
+            writer.join()
+            inside.clear(), release.clear()
+            handed_over()
     finally:
         release.set()
-        writer.join()
-        store.close()
+        index.close()
+        app.store.close()
         _drop(schema)
+        _drop(own)
 
 
 @pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
