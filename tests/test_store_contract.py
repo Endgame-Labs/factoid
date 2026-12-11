@@ -190,9 +190,16 @@ def test_facts_save_with_quotes_mentions_and_events(store):
     assert [e["data"] for e in store.events_for("e1")].count(json.dumps({"fact": "f1", "method": "key"})) == 2
     store.add_quotes("f1", [{"document_id": "doc_1", "passage_n": 5, "start": 0, "end": 1, "text": "V"}])
     assert [q["passage_n"] for q in store.quotes("f1")][-1] == 5
-    assert store.fact_row("nope") is None and store.fact_rows(["f1", "nope"])[0]["id"] == "f1"
+    assert store.fact_row("nope") is None and store.fact_rows(("f1", "nope"))[0]["id"] == "f1"
     assert [q["text"] for q in store.quotes_of(["f1"])] == ["Orion ships.", "Vega pays Orion.", "V"]
     assert [m["entity_id"] for m in store.mentions_of(["f1", "nope"])] == ["e1"]
+    with store.tx() as db:  # a quote whose fact is saved between fact_parts' reads, on Postgres
+        db.execute('insert into quotes (fact_id, document_id, passage_n, start, "end", text) values (?, ?, ?, ?, ?, ?)',
+                   ("f9", "doc_1", 0, 0, 1, "V"))
+        assert store.fact_parts(("f1", "f9", "nope")) == \
+            (store.fact_rows(["f1"]), store.quotes_of(["f1"]), store.mentions_of(["f1"]))
+    assert store.fact_parts(("f1", "f9", "nope")) == \
+        (store.fact_rows(["f1"]), store.quotes_of(["f1"]), store.mentions_of(["f1"]))
 
 
 def test_a_documents_quotes_and_context_belong_to_it(store):
@@ -588,6 +595,73 @@ def _postgres_app(schema: str, root: Path, settings: Any = None) -> Any:
         call_log = "none"
 
     return Factoid(settings or Project, root=root, documents=[], entities=[], facts=[])
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_reads_any_number_of_ids_in_one_round_trip(monkeypatch, tmp_path):
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    first = _postgres_app(schema, tmp_path)
+    _doc(first.store)
+    _entity(first.store, "e1", "Vega")
+    _fact(first.store, "f1", "Vega pays Orion.", entities=["e1"])
+    first.store.close()
+    trips = _traced(monkeypatch, tmp_path / "trace")
+    app = _postgres_app(schema, tmp_path)  # the store and the index set up: two round trips
+    try:
+        ids = ["f1", *(f"nope{i}" for i in range(600))]
+        [fact] = app.load_facts(ids)
+        assert [q.text for q in fact.quotes] == ["Vega pays Orion.", "Orion ships."]
+        assert [m.entity_id for m in fact.mentions] == ["e1"]
+        assert [r["id"] for r in app.store.entity_rows(["e1", *ids])] == ["e1"]
+        assert trips() == (1, 4)
+    finally:
+        app.store.close()
+        _drop(schema)
+
+
+def test_postgres_fact_parts_reuses_active_write_pipeline():
+    """Inside `store.tx()`, `fact_parts` queues onto the active pipeline instead of opening a nested one."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from factoid.postgres import PostgresStore
+
+    events: list[str] = []
+
+    class FakeResult:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
+
+        def fetchall(self) -> list[dict[str, Any]]:
+            return self._rows
+
+    class FakeConn:
+        def __init__(self, pipeline_status: int) -> None:
+            self.pgconn = SimpleNamespace(pipeline_status=pipeline_status)
+
+        @contextmanager
+        def pipeline(self):
+            events.append("pipeline_enter")
+            yield
+            events.append("pipeline_exit")
+
+        def execute(self, sql: str, params: Any) -> FakeResult:
+            events.append(sql.split("from ")[1].split()[0])
+            if "from facts" in sql:
+                return FakeResult([{"id": "f1"}])
+            return FakeResult([{"fact_id": "f1", "_n": 1}, {"fact_id": "f9", "_n": 2}])
+
+    store = PostgresStore.__new__(PostgresStore)
+    for status, expected in [(0, ["pipeline_enter", "facts", "quotes", "mentions", "pipeline_exit"]),
+                             (1, ["facts", "quotes", "mentions"])]:
+        events.clear()
+        conn = FakeConn(status)
+        store._reading = contextmanager(lambda conn=conn: (yield conn))
+        rows, quotes, mentions = store.fact_parts(["f1", "f9"])
+        assert [r["id"] for r in rows] == ["f1"]
+        assert [q["fact_id"] for q in quotes] == ["f1"]
+        assert [m["fact_id"] for m in mentions] == ["f1"]
+        assert events == expected
 
 
 @pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")

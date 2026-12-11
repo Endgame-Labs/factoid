@@ -94,8 +94,8 @@ def test_stats_holds_at_most_500_facts_at_a_time(make_app, fake, monkeypatch):
     for i in range(501):
         app.store.save_fact({"id": f"f{i}", "class": "Fact", "text": f"Vega shipped part {i}.", "document_id": "d",
                              "extracted_at": "2025-03-01T00:00:00.000000Z"}, [], [])
-    fact_rows, loaded = app.store.fact_rows, []
-    monkeypatch.setattr(app.store, "fact_rows", lambda ids: loaded.append(len(ids)) or fact_rows(ids))
+    fact_parts, loaded = app.store.fact_parts, []
+    monkeypatch.setattr(app.store, "fact_parts", lambda ids: loaded.append(len(ids)) or fact_parts(ids))
     assert app.stats()["facts_past_expected_validity"] == 0
     assert sum(loaded) == 501 and max(loaded) <= 500
 
@@ -122,18 +122,18 @@ def test_resolve_shows_titles_from_a_store_with_no_document_titles(make_app, fak
     assert app.document_title(result.document.id) == "deals/supply.txt"
 
 
-def test_search_reads_contradictions_from_a_store_with_no_relations_of(make_app, fake):
+def test_search_reads_from_a_store_with_no_relations_of_or_fact_parts(make_app, fake):
     app, result = _app(make_app, fake)
     cap, assign = result.facts
 
     class OlderStore:
-        """A store that does not subclass Store, written before relations_of."""
+        """A store that does not subclass Store, written before relations_of and fact_parts."""
 
         def __init__(self, inner):
             self.inner = inner
 
         def __getattr__(self, name):
-            if name == "relations_of":
+            if name in ("relations_of", "fact_parts"):
                 raise AttributeError(name)
             return getattr(self.inner, name)
 

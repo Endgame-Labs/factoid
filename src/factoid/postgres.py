@@ -23,7 +23,7 @@ import queue
 import re
 import threading
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from typing import Any
 
 from .search import Index
@@ -200,12 +200,14 @@ class PostgresStore(Store):
         """Close every connection, once the write, the reads, and any other close under way end. A read after that
         raises."""
         with self._lock:  # held until the reads end too, so a second close waits for the first
-            self._conn.close()
+            with suppress(Exception):
+                self._conn.close()
             self._closed = True  # only now: a read of a closed store is handed this connection
             for conn in [self._readers.get() for _ in range(_READERS)]:
+                self._readers.put(None)
                 if conn is not None:
-                    conn.close()
-                self._readers.put(conn)
+                    with suppress(Exception):
+                        conn.close()
 
     @contextmanager
     def tx(self) -> Iterator[Any]:
@@ -287,6 +289,29 @@ class PostgresStore(Store):
     def one(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> Any | None:
         with self._reading() as conn:
             return _Db(conn).execute(sql, params).fetchone()
+
+    def _in(self, sql: str, ids: list[str], before: tuple[Any, ...] = (), after: tuple[Any, ...] = (),
+            size: int = 500) -> list[Any]:
+        """Run `sql` over all of `ids` in one query: its `in ({ids})` reads `= any(?)`, with the ids as one array."""
+        return self.query(sql.replace("in ({ids})", "= any(?)"), (*before, list(ids), *after)) if ids else []
+
+    def fact_parts(self, ids: list[str]) -> tuple[list[Any], list[Any], list[Any]]:
+        """As `Store.fact_parts`, in one round trip: the three reads go out together, in a pipeline. Each sees what had
+        committed when it ran, so the parts of a fact saved after the first are left out with it."""
+        if not ids:
+            return [], [], []
+        with self._reading() as conn:
+            # Inside a write transaction's pipeline, queue onto it directly (a nested pipeline would sync first);
+            # otherwise open one so leaving it sends and answers all three together.
+            with nullcontext() if conn.pgconn.pipeline_status else conn.pipeline():
+                reads = [conn.execute(sql, (list(ids),)) for sql in (
+                    "select * from facts where id = any(%s)",
+                    "select *, rowid as _n from quotes where fact_id = any(%s)",
+                    "select *, rowid as _n from mentions where fact_id = any(%s)")]
+            rows, *parts = [read.fetchall() for read in reads]
+        found = {r["id"] for r in rows}
+        quotes, mentions = ([r for r in sorted(part, key=lambda r: r["_n"]) if r["fact_id"] in found] for part in parts)
+        return rows, quotes, mentions
 
     def _replace(self, db: Any, table: str, columns: Iterable[str], key: Iterable[str],
                  rows: list[tuple[Any, ...]], keep: tuple[str, ...] = ()) -> None:

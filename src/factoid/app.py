@@ -34,7 +34,7 @@ from .runtime import active as _active
 from .search import Index, LocalIndex
 from .settings import Settings
 from .steps import SKIPPED, labelled, run_step
-from .store import text_hash
+from .store import Store, text_hash
 from .structured import StructuredDocument, header_of
 from .validity import LIFETIME_RANGES
 
@@ -1109,17 +1109,20 @@ class Factoid:
 
     @activates
     def load_facts(self, ids: Iterable[str]) -> list[Fact]:
-        """The stored facts with these ids, in their order, read in three queries for up to 500 of them, where
-        `load_fact` for each would make three per fact. An id with no fact is left out."""
+        """The stored facts with these ids, in their order, read together by the store's `fact_parts`: one round trip
+        on Postgres, however many. An id with no fact is left out."""
         ids = list(ids)
-        rows = {r["id"]: r for r in self.store.fact_rows(list(dict.fromkeys(ids)))}
+        # A store that does not subclass Store may lack fact_parts, and is read as Store reads it.
+        read = getattr(self.store, "fact_parts", None) or (lambda unique: Store.fact_parts(self.store, unique))
+        found, quoted, mentioned = read(list(dict.fromkeys(ids)))
+        rows = {r["id"]: r for r in found}
         quotes: dict[str, list[Quote]] = {i: [] for i in rows}
         mentions: dict[str, list[Mention]] = {i: [] for i in rows}
-        for r in sorted(self.store.quotes_of(list(rows)), key=lambda r: r["passage_n"]):  # then in the order saved
+        for r in sorted(quoted, key=lambda r: r["passage_n"]):  # then in the order saved
             quotes[r["fact_id"]].append(Quote(
                 r["document_id"], r["passage_n"], r["start"], r["end"], r["text"] or None, r["speaker"], r["said_at"],
                 r["section"], json.loads(r["attrs"]) if r["attrs"] else {}, r["text_hash"]))
-        for r in self.store.mentions_of(list(rows)):
+        for r in mentioned:
             mentions[r["fact_id"]].append(Mention(r["text"], r["kind"], r["role"], r["entity_id"], r["method"],
                                                   r["confidence"], document_id=r["document_id"]))
         facts = {}

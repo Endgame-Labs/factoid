@@ -542,6 +542,12 @@ class Store:
         rows = self._in("select *, rowid as _n from mentions where fact_id in ({ids})", fact_ids)
         return sorted(rows, key=lambda r: r["_n"])
 
+    def fact_parts(self, ids: list[str]) -> tuple[list[Any], list[Any], list[Any]]:
+        """`fact_rows` for these ids, with `quotes_of` and `mentions_of` for the facts found."""
+        rows = self.fact_rows(ids)
+        found = [r["id"] for r in rows]
+        return rows, self.quotes_of(found), self.mentions_of(found)
+
     def relations(self, fact_id: str) -> list[Any]:
         return self.query("select * from relations where fact_id = ? or other_id = ? order by rowid",
                           (fact_id, fact_id))
