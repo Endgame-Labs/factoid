@@ -616,6 +616,10 @@ def test_postgres_index_writes_fail_as_the_store_writes_do_after_a_server_restar
             app.index.upsert("facts", [{"id": "f2", "text": "Orion pays Vega", "vector": [0.0, 1.0]}])
         with pytest.raises(psycopg.OperationalError):
             app.index.delete("facts", ["f1"])
+        again = _postgres_app(schema, tmp_path, app.settings)  # a new app after the restart: the index follows it
+        again.index.upsert("facts", [{"id": "f2", "text": "Orion pays Vega", "vector": [0.0, 1.0]}])
+        assert again.index.bm25("facts", "Orion", 3) == ["f1", "f2"]
+        again.store.close()
     finally:
         app.store.close()
         _drop(schema)

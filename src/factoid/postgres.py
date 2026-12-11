@@ -340,7 +340,8 @@ class PostgresIndex(Index):
                 (store.url, store.schema) != (self.url or os.environ.get(self.env, ""), self.schema):
             return
         with self._lock:
-            self._forget_closed_store()
+            if self._store is not None and self._store._conn.closed:  # closed, or dropped as by a server restart
+                self._conn = self._store = None
             if self._conn is None and self._store is None:
                 self._store, self._lock = store, store._lock
 
