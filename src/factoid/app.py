@@ -1269,10 +1269,7 @@ class Factoid:
         return [{**dict(r), "data": json.loads(r["data"] or "{}")} for r in rows]
 
     def document_title(self, document_id: str | None) -> str | None:
-        if not document_id:
-            return None
-        row = self.store.document_row(document_id)
-        return (row["title"] or row["uri"]) if row else None
+        return self.store.document_titles([document_id]).get(document_id) if document_id else None
 
     @activates
     def similar_entities(self, text: str, limit: int = 5) -> list[Any]:

@@ -120,7 +120,9 @@ def test_documents_save_read_and_finish(store):
     assert store.document_row("nope") is None and store.document_text("nope") is None
     _doc(store)  # saved again: replaced, not added
     assert [d["id"] for d in store.document_rows(["doc_1", "nope"])] == ["doc_1"]
-    assert store.all_document_ids() == ["doc_1"]
+    _doc(store, "doc_2", title="")
+    assert store.document_titles(["doc_1", "doc_2", "nope"]) == {"doc_1": "DOC_1", "doc_2": "files/doc_2.txt"}
+    assert store.all_document_ids() == ["doc_1", "doc_2"]
     assert _types(store, "doc_1") == ["document.saved", "document.saved"]
 
 

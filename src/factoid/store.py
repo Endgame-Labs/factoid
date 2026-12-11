@@ -278,6 +278,11 @@ class Store:
         """How many earlier versions of a document are kept."""
         return int(self.one("select count(*) as n from revisions where document_id = ?", (document_id,))["n"])
 
+    def document_titles(self, ids: list[str]) -> dict[str, str | None]:
+        """Each stored document's title, or its uri when it has none, by id."""
+        rows = self._in("select id, title, uri from documents where id in ({ids})", ids)
+        return {r["id"]: r["title"] or r["uri"] for r in rows}
+
     def document_rows(self, ids: list[str]) -> list[Any]:
         """Whole document rows, text included, for these ids (in no set order)."""
         return self._in("select * from documents where id in ({ids})", ids)
