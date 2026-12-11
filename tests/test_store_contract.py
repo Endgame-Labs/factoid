@@ -1106,6 +1106,9 @@ def test_postgres_store_and_index_find_their_tables_on_sessions_a_pooler_hands_o
 
     schema, own = (f"factoid_test_{uuid.uuid4().hex[:12]}" for _ in range(2))
     app, index = _postgres_app(schema, tmp_path), PostgresIndex(PG_URL, schema=own)
+    with connect(PG_URL) as fresh:  # setup sets the path for its own transaction, so no session keeps it
+        assert app.store._conn.execute("show search_path").fetchone()["search_path"] == \
+            fresh.execute("show search_path").fetchone()[0]
     inside, release = threading.Event(), threading.Event()
 
     def write() -> None:  # holds the store's connection, so a read opens one of its own
@@ -1125,10 +1128,11 @@ def test_postgres_store_and_index_find_their_tables_on_sessions_a_pooler_hands_o
             handed_over()
             shared.upsert("facts", [{"id": "f1", "text": "Vega pays", "vector": [1.0, 0.0]}])
             handed_over()
-            assert shared.bm25("facts", "Vega", 5) == ["f1"]
-            handed_over()
-            assert shared.nearest("facts", [1.0, 0.0], 5) == ["f1"]
-            handed_over()
+            for _ in range(8):  # past the driver's threshold for preparing a statement
+                assert shared.bm25("facts", "Vega", 5) == ["f1"]
+                handed_over()
+                assert shared.nearest("facts", [1.0, 0.0], 5) == ["f1"]
+                handed_over()
             shared.delete("facts", ["f1"])
         handed_over()
         for _ in range(2):  # on a read connection, opened and then handed over
