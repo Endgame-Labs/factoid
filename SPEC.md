@@ -2478,8 +2478,10 @@ All dates are 2026-11-13 unless noted.
      read finds its connection dropped, as after a server restart, that read fails and the store closes its idle read
      connections too, so the next read opens a new one. The write connection still does not reconnect (decision 148), so
      after a restart writes keep failing, as before, and so do a shared `PostgresIndex`'s: it lets go of a store only
-     when the store was closed, not when its connection dropped. The read connections are a queue of four slots in
-     `postgres.py`, so Factoid needs no pool library. Behind a proxy adding 18 ms each way, opening the store and
-     reading once took 0.16 seconds and one search 0.29, as before, and ten searches made at once took 0.60 seconds for
-     the slowest and 0.42 for the median, where they took 2.85 and 2.45. With six threads each reading for 50 ms at a
-     time, a write waited at most 0.05 seconds, where it waited up to 1.48.
+     when the store was closed, not when its connection dropped. Every app built from one settings class holds the same
+     index, so once a new app opens after the restart, the index writes through the new app's store, for the old app
+     too. The read connections are a queue of four slots in `postgres.py`, so Factoid needs no pool library. Behind a
+     proxy adding 18 ms each way, opening the store and reading once took 0.16 seconds and one search 0.29, as before,
+     and ten searches made at once took 0.60 seconds for the slowest and 0.42 for the median, where they took 2.85 and
+     2.45. With six threads each reading for 50 ms at a time, a write waited at most 0.05 seconds, where it waited up to
+     1.48.
