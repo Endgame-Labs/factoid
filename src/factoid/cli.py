@@ -1087,7 +1087,7 @@ def models() -> None:
     app = _project_or_defaults()
     click.echo(f"{'workload':<10} {'model':<34} key")
     steps = [s for s in GENERATION_STEPS if s in app.client.models]
-    for workload in ("choose", "generate", *steps, "embed", "rerank"):
+    for workload in ("choose", "generate", *steps, "embed", "rerank", "nli"):
         if workload == "embed" and getattr(app.index, "server_embeds", False):
             embed_name = app.index._embed_model() if hasattr(app.index, "_embed_model") else str(app.index.embed)
             click.echo(f"{workload:<10} {embed_name:<34} server-side ({type(app.index).__name__})")
@@ -1130,6 +1130,8 @@ def doctor() -> None:
         checks["embed"] = lambda: app.client.embed(["ok"])
     if app.client.models.get("rerank"):
         checks["rerank"] = lambda: app.client.rerank("ok", ["ok", "no"])
+    if app.client.models.get("nli"):
+        checks["nli"] = lambda: app.client.nli("The sky is blue.", "The sky is blue.")
     failed = bool(problems)
     for workload, check in checks.items():
         try:

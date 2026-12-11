@@ -58,17 +58,62 @@ class FactEval:
 class Nli(FactEval):
     """A small entailment model checks that the cited passages entail the sentence. Cheap, so it runs first.
 
-    It runs when the project sets an `nli` model. With none set, it is skipped and the run says so.
+    It runs when the project sets an `nli` model, such as `Model("local/Xenova/nli-deberta-v3-base")`. With none set,
+    it is skipped and the run says so.
     """
 
     name = "nli"
     floor = 0.5
+    repair = True
+
+    def __init__(self, floor: float | None = None, *, repair: bool | None = None):
+        if floor is not None:
+            self.floor = floor
+        if repair is not None:
+            self.repair = repair
 
     def check(self, fact: Fact) -> EvalResult:
         app = current()
-        if "nli" not in app.client.models:
+        if not app.client.models.get("nli"):
             return EvalResult(passed=True, skipped=True, note="no nli model is set; skipped")
-        raise NotImplementedError("nli models are not wired up yet")
+        premise = _nli_premise(fact)
+        if not premise:
+            return EvalResult(passed=True, skipped=True, note="no quote text; skipped")
+        scores = app.client.nli(premise, fact.text)
+        entail = float(scores["entailment"])
+        passed = entail >= self.floor
+        return EvalResult(
+            passed=passed,
+            scores={k: round(float(v), 4) for k, v in scores.items()},
+            failed=[] if passed else ["entailment"],
+            near_miss=(not passed) and self.repair,
+        )
+
+
+def _nli_premise(fact: Fact) -> str:
+    """Premise text for NLI: document title/date, concise leading context, and cited passages."""
+    state = fact.eval_state()
+    passages = [
+        f"{p['speaker']}: {p['text']}" if p.get("speaker") else p["text"]
+        for p in state.get("cited_passages", []) if p.get("text")
+    ]
+    if not passages:
+        return ""
+    parts: list[str] = []
+    header: list[str] = []
+    if doc := state.get("document"):
+        if doc.get("title"):
+            header.append(str(doc["title"]))
+        if doc.get("date"):
+            header.append(f"Date: {doc['date']}")
+    if header:
+        parts.append(" — ".join(header))
+    if before := state.get("text_before_passages"):
+        snippet = str(before).strip()
+        if snippet:
+            parts.append(snippet[-400:])
+    parts.extend(passages)
+    return "\n\n".join(parts)
 
 
 #: Starting floors. They are fixed values until calibration from labeled data is built.

@@ -100,7 +100,9 @@ takes hours, so this provider fits someone with a Claude plan ingesting a few do
 sign-in by key is refused, and no key, token, or base URL in Factoid's environment reaches the program. Claude returns
 no token probabilities, so for `choose` it is asked for a probability for each option and states how sure it is. The
 fact eval floors were set on Jev's probabilities and are not tuned for these. Claude has no embedding model;
-`local/BAAI/bge-small-en-v1.5` embeds on the CPU with fastembed.
+`local/BAAI/bge-small-en-v1.5` embeds on the CPU with fastembed. The same `local/` provider also runs local ONNX NLI
+cross-encoders (such as `local/Xenova/nli-deberta-v3-base`) for the optional `nli` workload, checking entailment before
+`DecisionFloors` with no API cost.
 
 `factoid models` and `factoid doctor` name any workload whose provider cannot serve it. Cloudflare's Clef, as a
 decision model, is planned and not built yet.
@@ -829,6 +831,7 @@ class Project(Settings):
         "situate": Model("fireworks/glm-5p3-flash"),   # optional: a model for one generation step
         "embed": Model("openai/text-embedding-3-small"),
         "rerank": Model("fireworks/qwen3-reranker-8b"),    # optional
+        "nli": Model("local/Xenova/nli-deberta-v3-base"),  # optional: local ONNX entailment check (`factoid[local]`)
     }
     search = Turbopuffer(
         base_url="https://gcp-us-central1.turbopuffer.com",  # or a turbopuffer-compatible one, like blowfish

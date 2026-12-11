@@ -2443,3 +2443,18 @@ All dates are 2026-11-13 unless noted.
      ids, in their order, leaving out an id with no fact. It is the loader decision 170's reads use, so an app that
      keeps fact ids loads many in three queries, where `load_fact` for each makes three per fact. No public method did
      this: `list_facts` filters by class, document, and status, not by id. Not in the HTTP or MCP API.
+172. Decided (Kyle, 2026-12-10, issue #52): wire up the `Nli` fact-eval step using local ONNX cross-encoders via
+     `local/<model>` (such as `Model("local/Xenova/nli-deberta-v3-base")`), with no new dependencies beyond
+     `factoid[local]` (`onnxruntime`, `tokenizers`, and `huggingface_hub` already ship with `fastembed`).
+     - **Provider and caching:** `WORKLOADS` adds `"nli"`, `PROVIDERS["local"]` serves `("embed", "nli")`, and
+       `ModelClient.nli(premise, hypothesis)` routes through `_post("nli", ...)` so calls are metered and cached in
+       `CallLog` with `$0` list cost. `factoid models` and `factoid doctor` report and check `"nli"` when configured.
+     - **Fact eval (`Nli`):** stays opt-in (skipped when `models["nli"]` is unset). When set, builds the premise from
+       document title/date, up to 400 trailing characters of `text_before_passages`, and the cited passages, and checks
+       `entailment >= floor` (`0.5` default). Failed checks return `failed=["entailment"]` with `near_miss=True` by
+       default (`repair=False` disables repair), and `Fact.repair` / `Fact.repair_together` set `trim=True` on
+       `nli.entailment` failures so unsupported additions are trimmed rather than silently kept.
+     - **Local CPU benchmarks (`Xenova/nli-deberta-v3-base`, quantized ONNX, 8.3 ms/pair):** `grounded_cases` 13/16
+       alone (`0.812`, `7/7` supported claims at `0.983` to `0.998`, catching every padded/fabricated claim including
+       the two Grace Liu slips that OpenAI `gpt-6-luna` missed, so `Nli` + OpenAI reaches `16/16` on `grounded_cases`),
+       and `#52` Coinmara table-header repro 2/2 (false `"sold"` claim `0.003` vs. valid holding `0.995`).
