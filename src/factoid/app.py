@@ -1325,9 +1325,8 @@ class Factoid:
         revising = set(self._revising.get(fact.document_id or "", {}).values())
         hits = self.index.hybrid(self.ns("facts"), fact.text, vector, limit, filters={"document_id": fact.document_id})
         out = []
-        for fact_id, _ in hits:
-            other = None if fact_id in revising else self.load_fact(fact_id)
-            if other is not None and other.status in ("current", "contradicted", "pending"):  # its own document's
+        for other in self.load_facts(fact_id for fact_id, _ in hits if fact_id not in revising):
+            if other.status in ("current", "contradicted", "pending"):  # its own document's
                 out.append(other)
                 if len(out) == limit:
                     break
@@ -1343,11 +1342,8 @@ class Factoid:
                                  filters={"entity_ids": entity_ids} if entity_ids else None)
         out = []
         same_document = 0
-        for fact_id, _ in hits:
-            if fact_id == fact.id:
-                continue
-            other = self.load_fact(fact_id)
-            if other is None or other.status not in ("current", "contradicted", "pending"):
+        for other in self.load_facts(fact_id for fact_id, _ in hits if fact_id != fact.id):
+            if other.status not in ("current", "contradicted", "pending"):
                 continue
             if other.status == "pending" and other.document_id != fact.document_id:  # another ingest's, not yet in
                 continue
