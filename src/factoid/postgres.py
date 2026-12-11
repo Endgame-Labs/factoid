@@ -225,8 +225,10 @@ class PostgresStore(Store):
                 from psycopg.pq import TransactionStatus
 
                 if not self._conn.closed and self._conn.info.transaction_status != TransactionStatus.IDLE:
-                    with suppress(Exception):  # a connection that broke: the write's own error goes on
+                    try:
                         self._conn.execute("rollback")
+                    except Exception:  # closed, so nothing commits on it later: the write's own error goes on
+                        self._conn.close()
                 raise
 
     @contextmanager

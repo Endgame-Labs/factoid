@@ -774,6 +774,12 @@ def test_postgres_write_raises_its_own_error_when_the_rollback_fails():
             store.set_cursor("a", 1)
             store._conn.execute = broken
             raise ValueError("the write's own error")
+        store._conn.execute = execute
+        with pytest.raises(psycopg.OperationalError):  # nothing commits the failed write's rows later
+            store.set_cursor("b", 1)
+        fresh = PostgresStore(PG_URL, schema=schema)
+        assert fresh.query("select name from export_cursors") == []
+        fresh.close()
     finally:
         store._conn.execute = execute
         store.close()
