@@ -1190,7 +1190,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   otherwise on up to four more, so reads overlap instead of taking turns; a write sends its statements together and
   waits for answers once, at its end or where it reads rows, and a shared index sets up when the app opens and writes
   through the store's write, under its lock; `load_facts` reads a fact's row, quotes, and mentions in one round trip,
-  however many ids it is given.
+  however many ids it is given. Proposed (decision 177): nothing is set for a session, so the store and the index
+  work through a connection pooler in transaction mode.
   `tests/test_store_contract.py` and `tests/test_index_contract.py` run each backend; Postgres runs when
   `FACTOID_TEST_POSTGRES_URL` is set.
 - **No document text** (decision 147, issue #22): `keep_document_text = False` keeps no document, chunk, revision, or
@@ -2552,3 +2553,22 @@ All dates are 2026-11-13 unless noted.
      and branch taking turns 40 times, `python -c "import factoid"` took 211 ms (median), where it took 346, and opening
      an app on a SQLite project and reading 200 facts took 312 ms, where it took 441. `-X importtime` puts `factoid` at
      162 ms, where it was 266.
+177. Proposed (Dustin Larimer, 2026-12-11): the Postgres store and `PostgresIndex` work through a connection pooler in
+     transaction mode, such as PgBouncer with `pool_mode = transaction` or a hosted database's pooled address, which may
+     run each transaction on another server connection. Each set the schema it searches once per connection, so a later
+     transaction could run on a server connection that searched elsewhere and fail with `relation "facts" does not
+     exist`, and psycopg's prepared statements, made once a query has run five times, could be missing there or collide
+     with another client's. Now nothing is set for a session. A write sets the path for its transaction right after
+     taking its lock, in the same pipeline, and a read sends it ahead of its statements in one pipeline, which Postgres
+     runs as one transaction, so neither waits for the server more than before, and a read connection no longer spends a
+     round trip on its path when it opens. Setting up, one string of statements, sets it with `set local`. Prepared
+     statements are off (`prepare_threshold=None`), so Postgres parses each statement again. An export's lock was a
+     session lock, taken and released in two transactions a pooler could run on two server connections, which left it
+     held and the next run of that export waiting forever. It is now a transaction lock, held by a transaction open on
+     the export's own connection while the run lasts, which costs a run one more round trip. Writes' locks were
+     transaction locks already. Through PgBouncer 1.22 in transaction mode with three server connections, the suite with
+     the Postgres store and index passes but for five tests that end a server session by its pid, hold a session lock of
+     their own, or count server sessions, which a pooler hides, and one that passes alone but not after them; on 0.1.40,
+     215 of its 365 tests failed there. Trade-offs: each read sends one more small statement, and a long export keeps a
+     transaction open on its own connection, so a server's `idle_in_transaction_session_timeout` shorter than the export
+     ends it.
