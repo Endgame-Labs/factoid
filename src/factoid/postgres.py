@@ -270,9 +270,10 @@ class PostgresStore(Store):
                     while True:
                         idle.append(self._readers.get_nowait())
                 for each in idle:
-                    if each is not None:
-                        each.close()
                     self._readers.put(None)
+                    if each is not None:
+                        with suppress(Exception):  # dropped either way, and the read's own error goes on
+                            each.close()
             raise
 
     def query(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> list[Any]:
