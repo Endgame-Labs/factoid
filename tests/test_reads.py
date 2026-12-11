@@ -8,7 +8,7 @@ from test_mcp import _call, _data, _session
 from test_pipeline import Contract, build
 
 from factoid import api
-from factoid.dates import parse_datetime
+from factoid.dates import DateError, parse_datetime
 from factoid.mcp_server import Server
 from factoid.serve import make_server
 
@@ -90,24 +90,32 @@ def test_reads_load_any_number_of_facts_in_the_same_queries(make_app, fake, monk
     assert queries[0] == queries[1]
 
 
+def _moment(said):
+    """The moment a quote's `said_at` names, as an app reads it from a loaded fact, or None."""
+    try:
+        return parse_datetime(said) if said else None
+    except DateError:
+        return None
+
+
 def test_fact_keys_give_what_load_facts_gives_without_the_rest(make_app, fake):
     app = make_app(documents=[], entities=[], facts=[])
-    said = [("2025-03-02T00:00:00.000000Z", "2025-03-04T00:00:00.000000Z", None), (None,), ()]
+    said = [("2026-11-03T16:42:00-08:00", "2026-11-04T00:10:00.000000Z", None),  # the first is 00:42Z, the newest
+            ("05:24", "2026-11-04T00:10:00Z"), ("05:24", None), ()]
     for i, times in enumerate(said):
         app.store.save_fact({"id": f"f{i}", "class": "Fact", "text": f"Vega shipped part {i}.", "document_id": f"d{i}",
-                             "status": ["current", "contradicted", "superseded"][i],
+                             "status": ["current", "contradicted", "superseded", "replaced"][i],
                              "source_datetime": "2025-03-01T00:00:00.000000Z" if i else None,
                              "extracted_at": "2025-03-05T00:00:00.000000Z"},
                             [{"document_id": f"d{i}", "passage_n": n, "start": 0, "end": 5, "text": "Vega.",
                               "said_at": at} for n, at in enumerate(times)], [])
-    ids = ["f2", "nope", "f0", "f1", "f0"]
-    keys = [(k["id"], k["class"], k["status"], k["document_id"], k["source_datetime"] and
-             parse_datetime(k["source_datetime"]), parse_datetime(k["extracted_at"]), k["said_last"])
-            for k in app.store.fact_keys(ids)]
+    ids = ["f3", "nope", "f0", "f1", "f2", "f0"]
+    keys = [(k["id"], k["class"], k["status"], k["document_id"], _moment(k["source_datetime"]),
+             _moment(k["extracted_at"]), _moment(k["said_last"])) for k in app.store.fact_keys(ids)]
     loaded = app.load_facts(dict.fromkeys(ids))
     assert keys == [(f.id, type(f).__name__, f.status, f.document_id, f.source_datetime, f.extracted_at,
-                     max((q.said_at for q in f.quotes if q.said_at), default=None)) for f in loaded]
-    assert [k[0] for k in keys] == ["f2", "f0", "f1"] and keys[1][-1] == "2025-03-04T00:00:00.000000Z"
+                     max(filter(None, (_moment(q.said_at) for q in f.quotes)), default=None)) for f in loaded]
+    assert [k[0] for k in keys] == ["f3", "f0", "f1", "f2"] and keys[1][-1] == parse_datetime("2026-11-04T00:42:00Z")
 
 
 def test_stats_holds_at_most_500_facts_at_a_time(make_app, fake, monkeypatch):

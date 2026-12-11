@@ -6,8 +6,8 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 
 - **Read what orders and counts facts, without loading them.** `app.store.fact_keys(ids)` gives each fact's id, class,
   status, document, source and extraction times, and its newest quote time, in one query. An app that counts and
-  orders many facts but shows a few can load whole only those it shows. On 1,500 facts it took 7 ms, where
-  `load_facts` took 40.
+  orders many facts but shows a few can load whole only those it shows. On 1,500 facts it took 17 ms, where
+  `load_facts` took 46.
 
 ## 0.1.40 (2026-12-11)
 

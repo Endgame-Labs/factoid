@@ -2556,12 +2556,14 @@ All dates are 2026-11-13 unless noted.
 178. Proposed (Dustin Larimer, 2026-12-11): `Store.fact_keys(ids)` gives what orders and counts facts, without the rest
      of their rows. An app that shows a few of an entity's facts, but counts and orders all of them, loaded every fact
      whole to do it, then dropped most. Each row holds the fact's `id`, `class`, `status`, `document_id`,
-     `source_datetime`, and `extracted_at` as stored, unparsed, and `said_last`, the greatest `said_at` of its quotes as
-     text, or None when none has one. That is the newest only when its quotes' times share a format and an offset. Rows
-     come in the order of `ids`, each once, leaving out an id with no fact, as `load_facts` does. It is one query, a
-     join of facts and quotes grouped by fact, so on Postgres it is one round trip and one snapshot, however many ids.
-     It is a new method, not an option on `fact_rows` or `fact_parts`: those give whole rows, and the newest quote time
-     is an aggregate neither returns. Factoid itself does not call it, so there is no fallback for a store that does not
-     subclass `Store`: an app that may hold one checks for the method. Behind a proxy adding 18 ms each way, 20, 500,
-     and 1,500 ids took 39, 50, and 58 ms (median of 15), where `load_facts` took 40, 71, and 100. With no added lag,
-     1,500 ids took 7 ms, where `load_facts` took 40.
+     `source_datetime`, and `extracted_at` as stored, unparsed, and `said_last`: the stored `said_at` of the quote said
+     last, by the moment each names, as `parse_datetime` reads it. Quote times come in more than one format and zone (an
+     app's own passage time is kept as given), so the newest is found in Python, not as the greatest text. A time that
+     names no moment, such as `"05:24"`, is passed over, and `said_last` is None when no quote names one. Rows come in
+     the order of `ids`, each once, leaving out an id with no fact, as `load_facts` does. It is one query, facts joined
+     to their quotes' times, so on Postgres it is one round trip and one snapshot, however many ids. It is a new method,
+     not an option on `fact_rows` or `fact_parts`: those give whole rows, and the newest quote time is a reduction
+     neither returns. Factoid itself does not call it, so there is no fallback for a store that does not subclass
+     `Store`: an app that may hold one checks for the method. On 1,500 facts with two quotes each, behind a proxy adding
+     18 ms each way, 20, 500, and 1,500 ids took 39, 43, and 52 ms (median of 15), where `load_facts` took 40, 55, and
+     80. With no added lag, 1,500 ids took 17 ms, where `load_facts` took 46.
