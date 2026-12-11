@@ -329,6 +329,8 @@ class Factoid:
         for change in self._later_changes.pop(document_id, []):
             change()
         pending = self._pending.pop(document_id, [])
+        if not pending:
+            return
         with self.store.tx():
             rows = {r["id"]: r for r in self.store.fact_rows([f.id for f in pending])}
             for fact in pending:

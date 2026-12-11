@@ -336,8 +336,8 @@ class PostgresIndex(Index):
 
     The URL works as for `factoid.stores.Postgres`: `url`, or the `env` variable, or libpq's own variables. It connects
     on first use, so a `settings.py` that names it can be imported without a database. With a Postgres store of the
-    same URL and schema, it uses the store's connections instead of opening its own: it writes on the store's own,
-    under its lock, and reads on whichever of them is free."""
+    same URL and schema, it uses the store's connections instead of opening its own: it sets up when the app opens,
+    writes through the store's writes, and reads on whichever of them is free."""
 
     def __init__(self, url: str | None = None, *, schema: str = "factoid", env: str = "FACTOID_POSTGRES_URL"):
         if not _SCHEMA_NAME.fullmatch(schema):
@@ -351,8 +351,8 @@ class PostgresIndex(Index):
         return f"PostgresIndex(schema={self.schema!r})"
 
     def _share(self, store: Any) -> None:
-        """Use the store's connections from first use on, when it is the same database and schema, until the store is
-        closed."""
+        """Use the store's connections, when it is the same database and schema, until the store is closed. The index
+        sets up now, as the app opens, so it never sets up inside a write."""
         if not isinstance(store, PostgresStore) or \
                 (store.url, store.schema) != (self.url or os.environ.get(self.env, ""), self.schema):
             return
@@ -360,6 +360,7 @@ class PostgresIndex(Index):
             self._forget_closed_store()
             if self._conn is None and self._store is None:
                 self._store, self._lock = store, store._lock
+                self._db()  # its setup is one string of many statements, which a pipelined write refuses
 
     def _forget_closed_store(self) -> None:
         """Every app built from one settings class shares its index, so the store it shares may be another app's,

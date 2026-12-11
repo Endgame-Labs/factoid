@@ -231,6 +231,8 @@ def test_dropping_context_takes_only_what_that_document_gave(store):
                          "document_id": d} for d in ("doc_1", "doc_2", None)])
     store.drop_context("f1", "doc_1", ["e2"])  # one with no document is the fact's own document's
     assert [m["document_id"] for m in store.mentions("f1")] == ["doc_2"] and _types(store, "f1")[-1] == "fact.updated"
+    store.drop_context("f1", "doc_1", ["e2"])  # none left: no event
+    assert _types(store, "f1") == ["fact.added", "fact.updated"]
     store.add_mentions([{"fact_id": "f1", "text": "Lyra", "role": "context", "entity_id": "e2", "method": "context"}])
     store.withdraw("f1", "doc_2", "withdrawn")  # not the owner, so the context no document gave stays
     assert [m["document_id"] for m in store.mentions("f1")] == [None]
@@ -607,13 +609,26 @@ def test_postgres_index_on_the_store_database_and_schema_uses_the_store_connecti
 def test_postgres_writes_take_one_round_trip_each(monkeypatch, tmp_path):
     schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
     trips = _traced(monkeypatch, tmp_path / "trace")
-    app = _postgres_app(schema, tmp_path)  # set up: one round trip
+    app = _postgres_app(schema, tmp_path)  # the store and the index set up: two round trips
     try:
-        app.index.delete("facts", ["f0"])  # the index sets up, then deletes: two
+        app.index.delete("facts", ["f0"])
         _doc(app.store)
         _fact(app.store, "f1", "Vega pays Orion.", entities=["e1", None])
         app.index.upsert("facts", [{"id": "f1", "text": "Vega pays Orion", "vector": [1.0, 0.0]}])
         assert trips() == (1, 6)
+    finally:
+        app.store.close()
+        _drop(schema)
+
+
+@pytest.mark.skipif(not PG_URL, reason="set FACTOID_TEST_POSTGRES_URL to run against Postgres")
+def test_postgres_index_first_used_inside_a_store_write(tmp_path):
+    schema = f"factoid_test_{uuid.uuid4().hex[:12]}"
+    app = _postgres_app(schema, tmp_path)
+    try:
+        with app.store.tx():  # as a trait hook in a retract may
+            app.index.upsert("facts", [{"id": "f1", "text": "Vega pays Orion", "vector": [1.0, 0.0]}])
+        assert app.index.bm25("facts", "Vega", 3) == ["f1"]
     finally:
         app.store.close()
         _drop(schema)
@@ -666,12 +681,21 @@ def test_postgres_write_far_larger_than_the_send_buffer_lands(tmp_path):
     sock = socket.socket(fileno=store._conn.pgconn.socket)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
     sock.detach()
-    write = threading.Thread(target=_doc, args=(store,), kwargs={"text": "Vega pays Orion. " * 30_000}, daemon=True)
-    write.start()
+
+    def send() -> None:
+        with store.tx() as db:  # one statement of about 1 MB, the write's last
+            db.execute("insert into export_cursors (name, seq, at) values ('x', 1, ?)", ("x" * 1_000_000,))
+
+    write = threading.Thread(target=send, daemon=True)
+    with psycopg.connect(PG_URL, autocommit=True) as holder:  # the server stops reading while the write waits for it
+        holder.execute("select pg_advisory_lock(%s)", (store._write_key,))
+        write.start()
+        write.join(1)
+        holder.execute("select pg_advisory_unlock(%s)", (store._write_key,))
     write.join(20)
     try:
         assert not write.is_alive()
-        assert len(store.document_text("doc_1")) == 510_000
+        assert store.one("select length(at) as n from export_cursors")["n"] == 1_000_000
     finally:
         if write.is_alive():  # free the schema's locks, so it can be dropped
             with psycopg.connect(PG_URL, autocommit=True) as conn:

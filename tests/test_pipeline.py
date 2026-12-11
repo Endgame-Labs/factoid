@@ -114,6 +114,16 @@ def test_ingest_link_resolve_and_search(make_app, fake):
     assert stats["facts"]["superseded"] == 1
 
 
+def test_an_ingest_with_no_new_facts_writes_only_its_document(make_app, fake):
+    app = build(make_app, fake)
+    fake.generator = lambda prompt: json.dumps({"facts": []})
+    inner, writes = app.store.tx, []
+    app.store.tx = lambda: writes.append(1) or inner()
+    app.ingest_text("Nothing to see here.", document_type=Contract, uri="none.txt",
+                    metadata={"signed_at": "2025-03-01T00:00:00Z"})
+    assert len(writes) == 3  # whether it was read before, its rows, and that it finished: no write for new facts
+
+
 def test_placeholders_are_refused(make_app, fake):
     app = build(make_app, fake)
     inner = fake.noul
