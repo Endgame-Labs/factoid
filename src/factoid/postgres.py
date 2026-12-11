@@ -228,7 +228,8 @@ class PostgresStore(Store):
                     try:
                         self._conn.execute("rollback")
                     except Exception:  # closed, so nothing commits on it later: the write's own error goes on
-                        self._conn.close()
+                        with suppress(Exception):
+                            self._conn.close()
                 raise
 
     @contextmanager
