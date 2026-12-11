@@ -19,10 +19,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+import queue
 import re
 import threading
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any
 
 from .search import Index
@@ -100,6 +101,10 @@ create table if not exists export_cursors (
 
 _SCHEMA_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
+# The most connections a store opens for reads that overlap, besides its own, so it stays well inside a hosted
+# database's `max_connections`.
+_READERS = 4
+
 
 def _sql(sql: str) -> str:
     """`?` placeholders to psycopg's `%s`. The framework's SQL has no `?` inside string literals."""
@@ -127,34 +132,80 @@ class _Db:
                 cur.executemany(_sql(sql), rows)
 
 
+class _Lock:
+    """The store's reentrant lock, which knows when a thread waits for it. A read takes it only if this thread holds it
+    already, or if it is free and no thread waits, so a stream of reads cannot hold off a write."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._waiting: list[None] = []  # one per thread blocked in `__enter__`; append and pop are atomic
+        self._holder: int | None = None  # the thread inside `with`
+        self._depth = 0
+
+    def __enter__(self) -> None:
+        self._waiting.append(None)
+        try:
+            self._lock.acquire()
+        finally:
+            self._waiting.pop()
+        self._holder, self._depth = threading.get_ident(), self._depth + 1
+
+    def __exit__(self, *_: object) -> None:
+        self._depth -= 1
+        if not self._depth:
+            self._holder = None
+        self._lock.release()
+
+    def acquire_to_read(self) -> bool:
+        held = self._holder == threading.get_ident()
+        return (held or not self._waiting) and self._lock.acquire(blocking=False)
+
+    def release(self) -> None:
+        self._lock.release()
+
+
 class PostgresStore(Store):
-    """The store in a Postgres schema. One connection per process, shared by its threads under a lock."""
+    """The store in a Postgres schema, on one connection that writes take turns on, under a lock. A read uses it while
+    no write holds it or waits for it, and otherwise one of up to `_READERS` more, opened as they are needed."""
 
     def __init__(self, url: str = "", *, schema: str = "factoid"):
-        try:
-            import psycopg
-            from psycopg.rows import dict_row
-        except ImportError as err:
-            raise RuntimeError("the Postgres store needs psycopg: install factoid[postgres], or add psycopg[binary] "
-                               "to the project's dependencies") from err
         if not _SCHEMA_NAME.fullmatch(schema):
             raise ValueError(f"schema must be a lowercase name of letters, digits, and _; got {schema!r}")
         self.path = None
         self.url = url
         self.schema = schema
-        self._lock = threading.RLock()
+        self._lock = _Lock()
         self._write_key = _key("write", schema)
-        self._conn = psycopg.connect(url, autocommit=True, row_factory=dict_row,
-                                     application_name="factoid")
+        self._closed = False
+        self._readers: queue.LifoQueue[Any] = queue.LifoQueue()  # read connections not in use, the last used on top
+        for _ in range(_READERS):
+            self._readers.put(None)  # one not opened yet
+        self._conn = self._connect()
         self.db = _Db(self._conn)
         # One round trip: a query string of many statements runs as one transaction, so two processes creating the
         # same tables at once take turns under the lock.
         self._conn.execute(f'select pg_advisory_xact_lock({self._write_key}); create schema if not exists "{schema}"; '
                            f'set search_path to "{schema}"; {SCHEMA}')
 
+    def _connect(self) -> Any:
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as err:
+            raise RuntimeError("the Postgres store needs psycopg: install factoid[postgres], or add psycopg[binary] "
+                               "to the project's dependencies") from err
+        return psycopg.connect(self.url, autocommit=True, row_factory=dict_row, application_name="factoid")
+
     def close(self) -> None:
-        with self._lock:
+        """Close every connection, once the write, the reads, and any other close under way end. A read after that
+        raises."""
+        with self._lock:  # held until the reads end too, so a second close waits for the first
             self._conn.close()
+            self._closed = True  # only now: a read of a closed store is handed this connection
+            for conn in [self._readers.get() for _ in range(_READERS)]:
+                if conn is not None:
+                    conn.close()
+                self._readers.put(conn)
 
     @contextmanager
     def tx(self) -> Iterator[Any]:
@@ -162,13 +213,61 @@ class PostgresStore(Store):
             self._conn.execute("select pg_advisory_xact_lock(%s)", (self._write_key,))
             yield self.db
 
+    @contextmanager
+    def _reading(self) -> Iterator[Any]:
+        """A connection to read on: the store's own while no other thread holds it or waits for it, or while this
+        thread's write transaction holds it, whose writes the read must see, so one thread alone opens no other.
+        Otherwise a read connection, and a read waits while all of them are busy. A closed store hands out its closed
+        connection, so the read raises."""
+        if self._lock.acquire_to_read():
+            try:
+                if not self._conn.closed:
+                    yield from self._dropping_idle(self._conn)
+                    return
+            finally:
+                self._lock.release()
+        conn = self._readers.get()
+        try:
+            if self._closed:
+                yield self._conn
+                return
+            if conn is None or conn.closed:  # not opened yet, or dropped
+                opened = self._connect()
+                try:
+                    opened.execute(f'set search_path to "{self.schema}", public')  # as the index's own, for pgvector
+                except BaseException:
+                    opened.close()
+                    raise
+                conn = opened
+            yield from self._dropping_idle(conn)
+        finally:
+            self._readers.put(conn)
+
+    def _dropping_idle(self, conn: Any) -> Iterator[Any]:
+        """Yields `conn`. When a read finds it dropped, as by a server restart, the idle read connections are closed
+        too, so the reads after it open new ones instead of failing one each."""
+        try:
+            yield conn
+        except Exception:
+            if conn.closed:
+                idle = []
+                with suppress(queue.Empty):
+                    while True:
+                        idle.append(self._readers.get_nowait())
+                for each in idle:
+                    self._readers.put(None)
+                    if each is not None:
+                        with suppress(Exception):  # dropped either way, and the read's own error goes on
+                            each.close()
+            raise
+
     def query(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> list[Any]:
-        with self._lock:
-            return self.db.execute(sql, params).fetchall()
+        with self._reading() as conn:
+            return _Db(conn).execute(sql, params).fetchall()
 
     def one(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> Any | None:
-        with self._lock:
-            return self.db.execute(sql, params).fetchone()
+        with self._reading() as conn:
+            return _Db(conn).execute(sql, params).fetchone()
 
     def _replace(self, db: Any, table: str, columns: Iterable[str], key: Iterable[str],
                  rows: list[tuple[Any, ...]]) -> None:
@@ -220,7 +319,8 @@ class PostgresIndex(Index):
 
     The URL works as for `factoid.stores.Postgres`: `url`, or the `env` variable, or libpq's own variables. It connects
     on first use, so a `settings.py` that names it can be imported without a database. With a Postgres store of the
-    same URL and schema, it uses the store's connection and lock instead of opening its own."""
+    same URL and schema, it uses the store's connections instead of opening its own: it writes on the store's own,
+    under its lock, and reads on whichever of them is free."""
 
     def __init__(self, url: str | None = None, *, schema: str = "factoid", env: str = "FACTOID_POSTGRES_URL"):
         if not _SCHEMA_NAME.fullmatch(schema):
@@ -234,20 +334,22 @@ class PostgresIndex(Index):
         return f"PostgresIndex(schema={self.schema!r})"
 
     def _share(self, store: Any) -> None:
-        """Use the store's connection and lock from first use on, when it is the same database and schema, until the
-        store is closed."""
+        """Use the store's connections from first use on, when it is the same database and schema, until the store is
+        closed."""
         if not isinstance(store, PostgresStore) or \
                 (store.url, store.schema) != (self.url or os.environ.get(self.env, ""), self.schema):
             return
         with self._lock:
-            self._forget_closed_store()
+            if self._store is not None and self._store._conn.closed:  # closed, or dropped as by a server restart
+                self._conn = self._store = None
             if self._conn is None and self._store is None:
                 self._store, self._lock = store, store._lock
 
     def _forget_closed_store(self) -> None:
         """Every app built from one settings class shares its index, so the store it shares may be another app's,
-        and closed."""
-        if self._store is not None and self._store._conn.closed:
+        and closed. A store whose connection dropped, as after a server restart, stays shared: its writes fail, and so
+        do the index's."""
+        if self._store is not None and self._store._closed:
             self._conn = self._store = None
 
     def _db(self) -> Any:
@@ -269,11 +371,23 @@ class PostgresIndex(Index):
             return self._conn
 
     def close(self) -> None:
-        """Close the index's own connection. A store's connection stays open for the store."""
+        """Close the index's own connection. A store's connections stay open for the store."""
         with self._lock:
             if self._conn is not None and self._store is None:
                 self._conn.close()
             self._conn = self._store = None
+
+    def _read(self, sql: str, params: tuple[Any, ...]) -> list[Any]:
+        """Rows for a read. Once set up on a store it shares, it reads on whichever of the store's connections is free,
+        so it waits for no write. Before that, on its own connection, or once that store closes, it reads under its
+        lock, which forgets a closed store."""
+        store = self._store
+        if store is not None and self._conn is not None:
+            with store._reading() as conn:
+                if not conn.closed:
+                    return conn.execute(sql, params).fetchall()
+        with self._lock:
+            return self._db().execute(sql, params).fetchall()
 
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
         from psycopg.types.json import Jsonb
@@ -301,11 +415,8 @@ class PostgresIndex(Index):
     def vectors(self, namespace: str, ids: list[str]) -> dict[str, list[float]]:
         if not ids:
             return {}
-        with self._lock:
-            rows = self._db().execute(
-                "select id, vector::real[] as vector from index_rows where ns = %s and id = any(%s) "
-                "and vector is not null",
-                (namespace, list(ids))).fetchall()
+        rows = self._read("select id, vector::real[] as vector from index_rows where ns = %s and id = any(%s) "
+                          "and vector is not null", (namespace, list(ids)))
         return {r["id"]: [float(x) for x in r["vector"]] for r in rows}
 
     def _where(self, filters: dict[str, Any] | None) -> tuple[str, list[Any]]:
@@ -328,10 +439,8 @@ class PostgresIndex(Index):
             return []
         where, params = self._where(filters)
         query = " | ".join(w.lower() for w in words)
-        with self._lock:
-            rows = self._db().execute(
-                "select id from index_rows, to_tsquery('simple', %s) q where ns = %s and tsv @@ q" + where +
-                " order by ts_rank(tsv, q) desc, id limit %s", (query, namespace, *params, top_k)).fetchall()
+        rows = self._read("select id from index_rows, to_tsquery('simple', %s) q where ns = %s and tsv @@ q" + where +
+                          " order by ts_rank(tsv, q) desc, id limit %s", (query, namespace, *params, top_k))
         return [r["id"] for r in rows]
 
     def nearest(self, namespace: str, vector: list[float], top_k: int,
@@ -340,11 +449,9 @@ class PostgresIndex(Index):
 
         where, params = self._where(filters)
         try:
-            with self._lock:
-                rows = self._db().execute(
-                    "select id from index_rows where ns = %s and vector is not null" + where +
-                    " order by vector <=> %s::vector, id limit %s",
-                    (namespace, *params, _vector_text(vector), max(top_k, 1))).fetchall()
+            rows = self._read("select id from index_rows where ns = %s and vector is not null" + where +
+                              " order by vector <=> %s::vector, id limit %s",
+                              (namespace, *params, _vector_text(vector), max(top_k, 1)))
         except psycopg.errors.DataException as err:  # vectors of another length
             raise ValueError(str(err)) from err
         return [r["id"] for r in rows]

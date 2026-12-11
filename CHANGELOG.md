@@ -2,6 +2,14 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
+## Unreleased
+
+- **Postgres reads run side by side.** A Postgres store reads on its own connection while no write holds it or waits for
+  it, and otherwise on up to four more, so reads in one process no longer take turns, and a search no longer waits for a
+  write in another thread. One thread alone opens no other connection. Behind a proxy adding 18 ms each way, ten
+  searches made at once took 0.60 seconds for the slowest, where they took 2.85. After a server restart, reads work
+  again once one has failed. Writes still do not, as before.
+
 ## 0.1.39 (2026-12-10)
 
 - **Local ONNX NLI grounding check (#52).** `Nli` is now wired to local ONNX cross-encoders via `local/<model>` (for

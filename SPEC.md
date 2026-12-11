@@ -1184,9 +1184,10 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   advisory lock for the schema, so writes apply one at a time across processes and event numbers follow commit order.
   An export holds a lock of its own while it runs, and its cursor only moves forward. SQLite writes begin with `begin
   immediate`. An eval or `--data-dir` run uses a SQLite file in its own folder. `PostgresIndex` (pgvector cosine and
-  full text search) passes the index contract but is opt-in until an eval compares its ranking with BM25. Proposed
-  (decision 168): with the store's URL and schema, it uses the store's connection and lock while the store is open, so
-  a process opens one connection.
+  full text search) passes the index contract but is opt-in until an eval compares its ranking with BM25. Decided
+  (decision 170): with the store's URL and schema, it uses the store's connections while the store is open, and opens
+  none of its own. Proposed (decision 173): a store's reads run on its own connection while no write holds it or waits
+  for it, and otherwise on up to four more, so reads overlap instead of taking turns.
   `tests/test_store_contract.py` and `tests/test_index_contract.py` run each backend; Postgres runs when
   `FACTOID_TEST_POSTGRES_URL` is set.
 - **No document text** (decision 147, issue #22): `keep_document_text = False` keeps no document, chunk, revision, or
@@ -2462,3 +2463,25 @@ All dates are 2026-11-13 unless noted.
        while keeping `5/5` real slip notes (Rune+Nli also `5/5` kept, `0` padded); `demo` held `0.8` on OpenAI (`0.8`
        to `0.6` on Jev); `diligence` scored `14/15` on OpenAI+Nli and Rune+Nli vs. `15/15` on OpenAI alone, confirming
        opt-in as the right default.
+173. Proposed (Dustin Larimer, 2026-12-10): Postgres reads run side by side. The store kept one connection per process,
+     and every read and write took turns on it under one lock, though a Postgres read takes no lock. At about 36 ms a
+     round trip, five searches made at once finished one after another, and every other load queued behind them. Writes
+     keep that connection, its lock, and the advisory lock, so they apply in the same order as before. A read uses that
+     connection too while no other thread holds it or waits to write on it, and inside a write transaction, so it sees
+     what the transaction wrote. One thread alone therefore makes the same connections and round trips as before, and a
+     write waits for at most the one read on that connection, not for a stream of them. Otherwise a read uses one of up
+     to four more connections, opened as they are needed, and waits while all four are busy. A store holds at most five
+     connections, and one more while an export runs. Four is a constant, not a setting. This replaces decision 170's
+     rule that a search through a shared `PostgresIndex` takes the store's lock and so waits for a write in another
+     thread: once set up, the index reads on whichever of the store's connections is free. `close` waits for the write
+     and the reads under way, and for another `close`, then closes every connection, and a read after it raises. When a
+     read finds its connection dropped, as after a server restart, that read fails and the store closes its idle read
+     connections too, so the next read opens a new one. The write connection still does not reconnect (decision 148), so
+     after a restart writes keep failing, as before, and so do a shared `PostgresIndex`'s: it lets go of a store only
+     when the store was closed, not when its connection dropped. Every app built from one settings class holds the same
+     index, so once a new app opens after the restart, the index writes through the new app's store, for the old app
+     too. The read connections are a queue of four slots in `postgres.py`, so Factoid needs no pool library. Behind a
+     proxy adding 18 ms each way, opening the store and reading once took 0.16 seconds and one search 0.29, as before,
+     and ten searches made at once took 0.60 seconds for the slowest and 0.42 for the median, where they took 2.85 and
+     2.45. With six threads each reading for 50 ms at a time, a write waited at most 0.05 seconds, where it waited up to
+     1.48.
