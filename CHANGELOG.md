@@ -9,6 +9,9 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
   write in another thread. One thread alone opens no other connection. Behind a proxy adding 18 ms each way, ten
   searches made at once took 0.60 seconds for the slowest, where they took 2.85. After a server restart, reads work
   again once one has failed. Writes still do not, as before.
+- **Loading facts on Postgres is one round trip.** `app.load_facts(ids)` reads the facts' rows, quotes, and mentions
+  together, in one round trip however many ids it is given, where 1,500 ids took nine. `load_fact` takes one where it
+  took three. Behind a proxy adding 18 ms each way, loading 1,500 facts took 104 ms, where it took 387.
 
 ## 0.1.39 (2026-12-10)
 

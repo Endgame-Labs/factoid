@@ -1187,7 +1187,8 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   full text search) passes the index contract but is opt-in until an eval compares its ranking with BM25. Decided
   (decision 170): with the store's URL and schema, it uses the store's connections while the store is open, and opens
   none of its own. Proposed (decision 173): a store's reads run on its own connection while no write holds it or waits
-  for it, and otherwise on up to four more, so reads overlap instead of taking turns.
+  for it, and otherwise on up to four more, so reads overlap instead of taking turns. Proposed (decision 175):
+  `load_facts` reads a fact's row, quotes, and mentions in one round trip, however many ids it is given.
   `tests/test_store_contract.py` and `tests/test_index_contract.py` run each backend; Postgres runs when
   `FACTOID_TEST_POSTGRES_URL` is set.
 - **No document text** (decision 147, issue #22): `keep_document_text = False` keeps no document, chunk, revision, or
@@ -2485,3 +2486,16 @@ All dates are 2026-11-13 unless noted.
      and ten searches made at once took 0.60 seconds for the slowest and 0.42 for the median, where they took 2.85 and
      2.45. With six threads each reading for 50 ms at a time, a write waited at most 0.05 seconds, where it waited up to
      1.48.
+175. Proposed (Dustin Larimer, 2026-12-11): on Postgres, `load_facts` makes one round trip, however many ids it is
+     given. It read rows, quotes, and mentions in turn, 500 ids at a time, so 1,500 ids took nine round trips. A new
+     `Store.fact_parts(ids)` returns the three reads `load_facts` needs: the fact rows, then the quotes and the mentions
+     of the facts found, as `fact_rows`, `quotes_of`, and `mentions_of` give them. `PostgresStore` sends the three
+     together in one pipeline and reads the answers once the pipeline ends, so it waits once. Each statement sees what
+     had committed when it ran, so the quotes and mentions of a fact saved after the first statement are left out with
+     it. A store that does not subclass `Store` and lacks the method is read as `Store` reads it. Every Postgres read of
+     a list of ids (`fact_rows`, `quotes_of`, `mentions_of`, `relations_of`, `entity_rows`, and `document_rows`) sends
+     the ids as one array (`= any(...)`), in one query, instead of `in (...)` 500 at a time. SQLite still reads 500 at a
+     time, under its limit on parameters. `load_fact` goes through `load_facts`, so it makes one round trip where it
+     made three, and so does each fact `related_facts`, `contradictions`, and resolve load one at a time. Behind a proxy
+     adding 18 ms each way, `load_facts` of 20, 500, and 1,500 ids took 40, 70, and 104 ms (median of 15), where it
+     took 115, 129, and 387 ms in 3, 3, and 9 round trips.
