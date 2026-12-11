@@ -1185,12 +1185,12 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   An export holds a lock of its own while it runs, and its cursor only moves forward. SQLite writes begin with `begin
   immediate`. An eval or `--data-dir` run uses a SQLite file in its own folder. `PostgresIndex` (pgvector cosine and
   full text search) passes the index contract but is opt-in until an eval compares its ranking with BM25. Decided
-  (decision 170): with the store's URL and schema, it uses the store's connections while the store is open, and opens
-  none of its own. Proposed (decision 173): a store's reads run on its own connection while no write holds it or waits
-  for it, and otherwise on up to four more, so reads overlap instead of taking turns. Proposed (decision 174): a write
-  sends its statements together and waits for answers once, at its end or where it reads rows, and a shared index sets
-  up when the app opens and writes through the store's write, under its lock. Proposed (decision 175): `load_facts`
-  reads a fact's row, quotes, and mentions in one round trip, however many ids it is given.
+  (decisions 170 and 173–175): with the store's URL and schema, it uses the store's connections while the store is open
+  and opens none of its own; a store's reads run on its own connection while no write holds it or waits for it, and
+  otherwise on up to four more, so reads overlap instead of taking turns; a write sends its statements together and
+  waits for answers once, at its end or where it reads rows, and a shared index sets up when the app opens and writes
+  through the store's write, under its lock; `load_facts` reads a fact's row, quotes, and mentions in one round trip,
+  however many ids it is given.
   `tests/test_store_contract.py` and `tests/test_index_contract.py` run each backend; Postgres runs when
   `FACTOID_TEST_POSTGRES_URL` is set.
 - **No document text** (decision 147, issue #22): `keep_document_text = False` keeps no document, chunk, revision, or
@@ -1451,7 +1451,7 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   end. A pair it was in that a `fact.settled` event since then says was settled by one of the facts that held it is
   open again, with a `fact.contradicted` event on each side, if the other side still stands.
   The retract and its undo run in one `store.tx()`. A transaction inside another is part of it. On Postgres a
-  failure inside it fails the whole write (proposed, decision 174).
+  failure inside it fails the whole write (decision 174).
 - **Witnesses** (decision 152). `mentions.document_id` names the document that gave a `context` mention;
   stores made before it get the column empty, and the owner's next save replaces those `context` mentions with its
   own. `store.withdraw` takes one document's quotes and context off a fact, and when that is the owner, the context
@@ -2466,37 +2466,36 @@ All dates are 2026-11-13 unless noted.
        while keeping `5/5` real slip notes (Rune+Nli also `5/5` kept, `0` padded); `demo` held `0.8` on OpenAI (`0.8`
        to `0.6` on Jev); `diligence` scored `14/15` on OpenAI+Nli and Rune+Nli vs. `15/15` on OpenAI alone, confirming
        opt-in as the right default.
-173. Proposed (Dustin Larimer, 2026-12-10): Postgres reads run side by side. The store kept one connection per process,
-     and every read and write took turns on it under one lock, though a Postgres read takes no lock. At about 36 ms a
-     round trip, five searches made at once finished one after another, and every other load queued behind them. Writes
-     keep that connection, its lock, and the advisory lock, so they apply in the same order as before. A read uses that
-     connection too while no other thread holds it or waits to write on it, and inside a write transaction, so it sees
-     what the transaction wrote. One thread alone therefore makes the same connections and round trips as before, and a
-     write waits for at most the one read on that connection, not for a stream of them. Otherwise a read uses one of up
-     to four more connections, opened as they are needed, and waits while all four are busy. A store holds at most five
-     connections, and one more while an export runs. Four is a constant, not a setting. This replaces decision 170's
-     rule that a search through a shared `PostgresIndex` takes the store's lock and so waits for a write in another
-     thread: once set up, the index reads on whichever of the store's connections is free. `close` waits for the write
-     and the reads under way, and for another `close`, then closes every connection, and a read after it raises. When a
-     read finds its connection dropped, as after a server restart, that read fails and the store closes its idle read
-     connections too, so the next read opens a new one. The write connection still does not reconnect (decision 148), so
-     after a restart writes keep failing, as before, and so do a shared `PostgresIndex`'s: it lets go of a store only
-     when the store was closed, not when its connection dropped. Every app built from one settings class holds the same
-     index, so once a new app opens after the restart, the index writes through the new app's store, for the old app
-     too. The read connections are a queue of four slots in `postgres.py`, so Factoid needs no pool library. Behind a
-     proxy adding 18 ms each way, opening the store and reading once took 0.16 seconds and one search 0.29, as before,
-     and ten searches made at once took 0.60 seconds for the slowest and 0.42 for the median, where they took 2.85 and
-     2.45. With six threads each reading for 50 ms at a time, a write waited at most 0.05 seconds, where it waited up to
-     1.48.
-174. Proposed (Dustin Larimer, 2026-12-11): ingest makes fewer round trips for each new fact on a remote Postgres.
-     Ingesting 20 made-up documents of 5 facts each, with repeats, contradictions, and supersessions among them, sent
-     about 92 statements and 90 round trips for each new fact, and took 12.8 seconds a document behind a proxy adding
-     18 ms each way. A first ingest of 40,000 records would take days. Five changes, none of which changes what is
-     stored or what a model is asked:
-     - `related_facts` and the similar facts that evals compare load their hits with `load_facts`, three queries for
-       all of them, and keep the same facts in the same order. This replaces decision 170's rule that they load one fact
-       at a time: a hit list is at most 15 facts, so loading the ones past the stopping point costs less than a round
-       trip each.
+173. Decided (Kyle, 2026-12-11, PR #70, Dustin Larimer): Postgres reads run side by side. The store kept one connection
+     per process, and every read and write took turns on it under one lock, though a Postgres read takes no lock. At
+     about 36 ms a round trip, five searches made at once finished one after another, and every other load queued behind
+     them. Writes keep that connection, its lock, and the advisory lock, so they apply in the same order as before. A
+     read uses that connection too while no other thread holds it or waits to write on it, and inside a write
+     transaction, so it sees what the transaction wrote. One thread alone therefore makes the same connections and round
+     trips as before, and a write waits for at most the one read on that connection, not for a stream of them. Otherwise
+     a read uses one of up to four more connections, opened as they are needed, and waits while all four are busy. A
+     store holds at most five connections, and one more while an export runs. Four is a constant, not a setting. This
+     replaces decision 170's rule that a search through a shared `PostgresIndex` takes the store's lock and so waits for
+     a write in another thread: once set up, the index reads on whichever of the store's connections is free. `close`
+     waits for the write and the reads under way, and for another `close`, then closes every connection, and a read
+     after it raises. When a read finds its connection dropped, as after a server restart, that read fails and the store
+     closes its idle read connections too, so the next read opens a new one. The write connection still does not
+     reconnect (decision 148), so after a restart writes keep failing, as before, and so do a shared `PostgresIndex`'s:
+     it lets go of a store only when the store was closed, not when its connection dropped. Every app built from one
+     settings class holds the same index, so once a new app opens after the restart, the index writes through the new
+     app's store, for the old app too. The read connections are a queue of four slots in `postgres.py`, so Factoid needs
+     no pool library. Behind a proxy adding 18 ms each way, opening the store and reading once took 0.16 seconds and one
+     search 0.29, as before, and ten searches made at once took 0.60 seconds for the slowest and 0.42 for the median,
+     where they took 2.85 and 2.45. With six threads each reading for 50 ms at a time, a write waited at most 0.05
+     seconds, where it waited up to 1.48.
+174. Decided (Kyle, 2026-12-11, PR #71, Dustin Larimer): ingest makes fewer round trips for each new fact on a remote
+     Postgres. Ingesting 20 made-up documents of 5 facts each, with repeats, contradictions, and supersessions among
+     them, sent about 92 statements and 90 round trips for each new fact, and took 12.8 seconds a document behind a
+     proxy adding 18 ms each way. A first ingest of 40,000 records would take days. Five changes, none of which changes
+     what is stored or what a model is asked:
+     - `related_facts` and the similar facts that evals compare load their hits with `load_facts`, keeping the same
+       facts in the same order. This replaces decision 170's rule that they load one fact at a time: a hit list is at
+       most 15 facts, so loading the ones past the stopping point costs less than a round trip each.
      - Resolve and the evals read the titles of the documents they show the decision model with
        `app.document_titles(ids)`, in one query through `Store.document_titles`, a new `Store` method, where they read
        one document row per stored fact shown. A store that does not subclass `Store` and lacks it is read one document
@@ -2513,7 +2512,7 @@ All dates are 2026-11-13 unless noted.
        of many statements, which a pipelined write refuses. An index on another connection or service writes as before,
        outside the store's write, so a slow index never holds the lock.
 
-     Decisions for Kyle that come with them:
+     Trade-offs accepted with them:
      - A Postgres write opened inside another is part of it, not a savepoint. A failure inside it fails the whole
        write, even when the code around the inner write catches it. SQLite differs: there a caught failure leaves the
        inner write's earlier rows to commit with the outer one. No Factoid caller catches a failed inner write, but a
@@ -2531,12 +2530,12 @@ All dates are 2026-11-13 unless noted.
      After them, each new fact took about 48 statements and 20 round trips, and a document 2.9 seconds. The rows stored,
      index rows included, and every question asked of the stand-in models were the same before and after, on SQLite
      and on Postgres.
-175. Proposed (Dustin Larimer, 2026-12-11): on Postgres, `load_facts` makes one round trip, however many ids it is
-     given. It read rows, quotes, and mentions in turn, 500 ids at a time, so 1,500 ids took nine round trips. A new
-     `Store.fact_parts(ids)` returns the three reads `load_facts` needs: the fact rows, then the quotes and the mentions
-     of the facts found, as `fact_rows`, `quotes_of`, and `mentions_of` give them. `PostgresStore` sends the three
-     together in one pipeline and reads the answers once the pipeline ends, so it waits once (or queues them onto the
-     active write pipeline when called inside `tx()`, avoiding a nested pipeline sync). Each statement sees what had
+175. Decided (Kyle, 2026-12-11, PR #73, Dustin Larimer): on Postgres, `load_facts` makes one round trip, however many
+     ids it is given. It read rows, quotes, and mentions in turn, 500 ids at a time, so 1,500 ids took nine round trips.
+     A new `Store.fact_parts(ids)` returns the three reads `load_facts` needs: the fact rows, then the quotes and the
+     mentions of the facts found, as `fact_rows`, `quotes_of`, and `mentions_of` give them. `PostgresStore` sends the
+     three together in one pipeline and reads the answers once the pipeline ends, so it waits once (or queues them onto
+     the active write pipeline when called inside `tx()`, avoiding a nested pipeline sync). Each statement sees what had
      committed when it ran, so the quotes and mentions of a fact saved after the first statement are left out with it.
      A store that does not subclass `Store` and lacks the method is read as `Store` reads it. Every Postgres read of a
      list of ids (`fact_rows`, `quotes_of`, `mentions_of`, `relations_of`, `entity_rows`, `document_rows`, and
@@ -2545,3 +2544,11 @@ All dates are 2026-11-13 unless noted.
      one round trip where it made three, and so does each fact `contradictions` and resolve load one at a time. Behind a
      proxy adding 18 ms each way, `load_facts` of 20, 500, and 1,500 ids took 40, 70, and 104 ms (median of 15), where it
      took 115, 129, and 387 ms in 3, 3, and 9 round trips.
+176. Decided (Kyle, 2026-12-11, PR #72, Dustin Larimer): `import factoid`, and an app that only reads facts, load
+     neither numpy nor jinja2. numpy loads when the local index or the call log first handles a vector, and jinja2 when
+     a template is first compiled. A built-in prompt compiles at its first render. A file named with `template(path)`
+     still compiles when its class is defined, so a syntax error in it still fails there (section 8). `local.py` keeps
+     numpy at its top: it loads only for a `local/` model, which needs numpy anyway. On a shared 4-core machine, base
+     and branch taking turns 40 times, `python -c "import factoid"` took 211 ms (median), where it took 346, and opening
+     an app on a SQLite project and reading 200 facts took 312 ms, where it took 441. `-X importtime` puts `factoid` at
+     162 ms, where it was 266.

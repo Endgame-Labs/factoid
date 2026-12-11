@@ -8,39 +8,37 @@ built-in ones, which are found under the `factoid/` prefix: `{% extends "factoid
 from __future__ import annotations
 
 import inspect
+from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import jinja2
+if TYPE_CHECKING:
+    import jinja2
 
 __all__ = ["BUILTIN_DIR", "Template", "builtin", "render", "template"]
 
 BUILTIN_DIR = Path(__file__).parent / "prompts"
 
 
-class _Loader(jinja2.BaseLoader):
-    """Built-ins under `factoid/`, everything else relative to a search folder."""
+def _env(folder: Path | None) -> jinja2.Environment:
+    import jinja2
 
-    def __init__(self, folder: Path | None):
-        self.folder = folder
-
-    def get_source(self, environment: jinja2.Environment, name: str) -> tuple[str, str, Any]:
+    def load(name: str) -> tuple[str, str, Any] | None:
+        """Built-ins under `factoid/`, everything else relative to `folder`. None when there is no such file."""
         if name.startswith("factoid/"):
             path = BUILTIN_DIR / name.removeprefix("factoid/")
-        elif self.folder is not None:
-            path = self.folder / name
+        elif folder is not None:
+            path = folder / name
         else:
-            raise jinja2.TemplateNotFound(name)
+            return None
         if not path.is_file():
-            raise jinja2.TemplateNotFound(name)
+            return None
         source = path.read_text()
         mtime = path.stat().st_mtime
         return source, str(path), lambda: path.is_file() and path.stat().st_mtime == mtime
 
-
-def _env(folder: Path | None) -> jinja2.Environment:
     return jinja2.Environment(
-        loader=_Loader(folder),
+        loader=jinja2.FunctionLoader(load),
         undefined=jinja2.StrictUndefined,
         keep_trailing_newline=True,
         trim_blocks=True,
@@ -55,7 +53,10 @@ class Template:
         self.source = source
         self.origin = origin
         self.folder = folder
-        self._compiled = _env(folder).from_string(source)
+
+    @cached_property
+    def _compiled(self) -> jinja2.Template:
+        return _env(self.folder).from_string(self.source)
 
     def render(self, **context: Any) -> str:
         return self._compiled.render(**context).strip() + "\n"
@@ -73,7 +74,9 @@ def template(path: str) -> Template:
         full = (Path(caller).parent / path).resolve()
     if not full.is_file():
         raise FileNotFoundError(f"template {path!r} not found at {full}")
-    return Template(full.read_text(), str(full), full.parent)
+    found = Template(full.read_text(), str(full), full.parent)
+    found._compiled  # noqa: B018 - a syntax error in a project's template fails here, as its class is defined
+    return found
 
 
 def builtin(name: str) -> Template:

@@ -15,10 +15,12 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
-import numpy as np
+
+if TYPE_CHECKING:
+    import numpy as np
 
 __all__ = ["Index", "LocalIndex", "Turbopuffer", "rrf"]
 
@@ -130,6 +132,8 @@ class LocalIndex(Index):
         self._checked = version
 
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
+        import numpy as np
+
         with self._lock, self._dropped_on_error(namespace):
             self._numbered()
             saved: dict[str, tuple[bytes | None, str]] = {}
@@ -173,6 +177,8 @@ class LocalIndex(Index):
             raise
 
     def vectors(self, namespace: str, ids: list[str]) -> dict[str, list[float]]:
+        import numpy as np
+
         out: dict[str, list[float]] = {}
         with self._lock:
             for start in range(0, len(ids), 500):
@@ -211,6 +217,8 @@ class LocalIndex(Index):
 
     def nearest(self, namespace: str, vector: list[float], top_k: int,
                 filters: dict[str, Any] | None = None) -> list[str]:
+        import numpy as np
+
         with self._lock:
             # data_version moves only when another connection writes, which this cache would not see
             version = self.db.execute("pragma data_version").fetchone()[0]
@@ -253,6 +261,8 @@ class _Vectors:
     database's: a dropped row takes the last row's place."""
 
     def __init__(self, version: int):
+        import numpy as np
+
         self.version = version
         self.ids: list[str] = []
         self.at: dict[str, int] = {}
@@ -261,6 +271,8 @@ class _Vectors:
         self.matrix = np.empty((0, 0), dtype=np.float32)
 
     def add(self, rows: list[tuple[str, np.ndarray, dict[str, Any]]]) -> None:
+        import numpy as np
+
         if not rows:
             return
         new = np.stack([vector for _, vector, _ in rows])

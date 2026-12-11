@@ -4,22 +4,25 @@ Features and fixes that change what Factoid does, by version. `SPEC.md` has the 
 
 ## Unreleased
 
-- **Faster ingest on a remote Postgres.** A new fact took about 92 statements and 90 round trips; it now takes about 48
-  and 20. Resolve and the evals load the stored facts they compare in three queries, not three per fact, and read
-  their documents' titles in one. A Postgres write sends its statements together and waits once, a document's new
-  facts take their statuses in one write, and a `PostgresIndex` on the store's connection writes as part of the store's
-  write. Behind a proxy adding 18 ms each way, 20 made-up documents of 5 facts took 2.9 seconds a document, where they
-  took 12.8. What is stored is the same. A Postgres write opened inside another is now part of it, not a savepoint, so
-  a failure inside it fails the whole write, and a statement's error shows at the write's next read or at its end. A
-  shared `PostgresIndex` sets up when the app opens, and its writes take the schema's write lock.
-- **Postgres reads run side by side.** A Postgres store reads on its own connection while no write holds it or waits for
-  it, and otherwise on up to four more, so reads in one process no longer take turns, and a search no longer waits for a
-  write in another thread. One thread alone opens no other connection. Behind a proxy adding 18 ms each way, ten
-  searches made at once took 0.60 seconds for the slowest, where they took 2.85. After a server restart, reads work
+- **Postgres reads run side by side (#70).** A Postgres store reads on its own connection while no write holds it or
+  waits for it, and otherwise on up to four more, so reads in one process no longer take turns, and a search no longer
+  waits for a write in another thread. One thread alone opens no other connection. Behind a proxy adding 18 ms each way,
+  ten searches made at once took 0.60 seconds for the slowest, where they took 2.85. After a server restart, reads work
   again once one has failed. Writes still do not, as before.
-- **Loading facts on Postgres is one round trip.** `app.load_facts(ids)` reads the facts' rows, quotes, and mentions
-  together, in one round trip however many ids it is given, where 1,500 ids took nine. `load_fact` takes one where it
-  took three. Behind a proxy adding 18 ms each way, loading 1,500 facts took 104 ms, where it took 387.
+- **Faster ingest on a remote Postgres (#71).** A new fact took about 92 statements and 90 round trips; it now takes
+  about 48 and 20. Resolve and the evals load the stored facts they compare together, not one at a time, and read their
+  documents' titles in one query (`app.document_titles(ids)`). A Postgres write sends its statements together and waits
+  once, a document's new facts take their statuses in one write, and a `PostgresIndex` on the store's connection writes
+  as part of the store's write. Behind a proxy adding 18 ms each way, 20 made-up documents of 5 facts took 2.9 seconds a
+  document, where they took 12.8. What is stored is the same. A Postgres write opened inside another is now part of it,
+  not a savepoint, so a failure inside it fails the whole write, and a statement's error shows at the write's next read
+  or at its end. A shared `PostgresIndex` sets up when the app opens, and its writes take the schema's write lock.
+- **Loading facts on Postgres is one round trip (#73).** `app.load_facts(ids)` reads the facts' rows, quotes, and
+  mentions together via `Store.fact_parts(ids)`, in one round trip however many ids it is given, where 1,500 ids took
+  nine. `load_fact` takes one where it took three. Behind a proxy adding 18 ms each way, loading 1,500 facts took
+  104 ms, where it took 387.
+- **A faster start (#72).** `import factoid` no longer loads numpy or jinja2, so a script or tool that only reads facts
+  starts about 130 ms sooner. Each loads the first time it is needed: numpy for a vector, and jinja2 for a template.
 
 ## 0.1.39 (2026-12-10)
 
