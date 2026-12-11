@@ -1184,10 +1184,10 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   advisory lock for the schema, so writes apply one at a time across processes and event numbers follow commit order.
   An export holds a lock of its own while it runs, and its cursor only moves forward. SQLite writes begin with `begin
   immediate`. An eval or `--data-dir` run uses a SQLite file in its own folder. `PostgresIndex` (pgvector cosine and
-  full text search) passes the index contract but is opt-in until an eval compares its ranking with BM25. Proposed
-  (decision 168): with the store's URL and schema, it uses the store's connections while the store is open, and opens
-  none of its own. Proposed (decision 170): a store's reads run on its own connection while no write holds it or waits
-  for it, and otherwise on up to four more, so reads overlap instead of taking turns. Proposed (decision 171): a write
+  full text search) passes the index contract but is opt-in until an eval compares its ranking with BM25. Decided
+  (decision 170): with the store's URL and schema, it uses the store's connections while the store is open, and opens
+  none of its own. Proposed (decision 173): a store's reads run on its own connection while no write holds it or waits
+  for it, and otherwise on up to four more, so reads overlap instead of taking turns. Proposed (decision 174): a write
   sends its statements together and waits for answers once, at its end or where it reads rows, and a shared index sets
   up when the app opens and writes through the store's write, under its lock.
   `tests/test_store_contract.py` and `tests/test_index_contract.py` run each backend; Postgres runs when
@@ -1450,7 +1450,7 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   end. A pair it was in that a `fact.settled` event since then says was settled by one of the facts that held it is
   open again, with a `fact.contradicted` event on each side, if the other side still stands.
   The retract and its undo run in one `store.tx()`. A transaction inside another is part of it. On Postgres a
-  failure inside it fails the whole write (proposed, decision 171).
+  failure inside it fails the whole write (proposed, decision 174).
 - **Witnesses** (decision 152). `mentions.document_id` names the document that gave a `context` mention;
   stores made before it get the column empty, and the owner's next save replaces those `context` mentions with its
   own. `store.withdraw` takes one document's quotes and context off a fact, and when that is the owner, the context
@@ -1569,7 +1569,7 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   supersession 1 of 2. Details are in `examples/legal/README.md`.
 - **Default decision model** (decision 139): `typesafe/jev-1.14.0`, in `settings.py`, the `jev` preset, and the
   example apps.
-- **PyPI:** 0.1.38 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
+- **PyPI:** 0.1.39 is the latest release (decisions 105 and 127). Each later release needs Kyle's go.
 - **Landing page** (decisions 124, 126, 131, 136, and 141): Jinja templates in `site/` with one shared header, nav, and
   footer, served by Flask while you work and built to self-contained static pages (`site/app.py`). Hosted on GitHub
   Pages at https://endgame-labs.github.io/factoid/; `.github/workflows/pages.yml` builds and publishes it on every
@@ -2381,24 +2381,91 @@ All dates are 2026-11-13 unless noted.
        (`expires == "estimated"`) check `resolve_verify_question` before superseding an `expires == "never"` past event
        (#42). `stance` stays out of v1; argued prose, Markdown heading propagation (#36), and table column-header
        caution (#52) are handled in `label_sections` and `extract.md.j2`.
-168. Proposed (Dustin Larimer, 2026-12-10): on a remote Postgres, an open, a search, and a load make a few round trips,
-     not one per row. At about 36 ms a round trip, opening the store sent 28 setup statements one at a time, the index's
-     first use sent 8 more on a second connection, and each read loaded every fact with three queries, so a 36-hit
-     search took about 6 seconds. The store's setup and the index's are each one query string, which Postgres runs as
-     one transaction under the same advisory lock. `search_facts`, `list_facts`, `entity_facts`, `unlinked_facts`,
-     `related_entities`, `claim`, and `stats` load their facts through the store's batch reads, three queries for up to
-     500 facts, and `load_fact` builds a fact the same way. A search reads its hits' contradictions with `relations_of`,
-     two queries. `related_facts`, `contradictions`, and resolve still load one fact at a time, since they stop early. A
-     `PostgresIndex` with the store's URL and schema shares the store's connection and lock, so a search waits for a
-     write transaction in another thread, as the store's own reads do. Every app built from one settings class shares
-     its index, so when the store it shares is closed, the index opens a connection of its own. Behind a proxy adding
-     18 ms each way, an open fell from about 1.24 seconds to 0.17, and a 36-hit search from 5.8 seconds to 0.28.
-169. Proposed (Dustin Larimer, 2026-12-10), a public method for Kyle to take or leave: `Factoid.load_facts(ids)` returns
-     the stored facts with those ids, in their order, leaving out an id with no fact. It is the loader decision 168's
-     reads use, so an app that keeps fact ids loads many in three queries, where `load_fact` for each makes three per
-     fact. No public method did this: `list_facts` filters by class, document, and status, not by id. Not in the HTTP or
-     MCP API.
-170. Proposed (Dustin Larimer, 2026-12-10): Postgres reads run side by side. The store kept one connection per process,
+168. Decided (Kyle, 2026-12-10): native server-side embeddings on `Turbopuffer` search and export. Both
+     `factoid.search.Turbopuffer` and `factoid.exports.Turbopuffer` accept `embed=` (a model name string or an embed
+     config dict matching turbopuffer and Blowfish, such as `{"model": ..., "dims": ..., "attribute": ...}`).
+     - **Search (`factoid.search.Turbopuffer`):** when `embed` is set, `Index.server_embeds` is `True`. Upserts declare
+       `"embed": self.embed` on the `"text"` schema column and omit client-side vectors; precomputed vectors supplied on
+       a row (such as when re-indexing after a context update or with `keep_document_text = False`) are written to the
+       generated vector column (`$embed_text` by default, or `embed["attribute"]`) so the server does not re-embed
+       unchanged text. Hybrid queries send one `multi_query` combining `["text", "BM25", text]` and
+       `["text", "ANN", ["Embed", text]]` and fuse them with `rrf`. `vectors()` reads the generated vector column, and
+       `similarities()` computes cosine similarity (`1 - $dist`) against candidate fact IDs via `["Embed", text]` so
+       document re-ingest ID reuse (`_reuse_ids`) works with no client-side embedding model.
+     - **App and CLI:** when `self.index.server_embeds` is `True`, `Factoid` skips every `client.embed(...)` call during
+       ingest, repair, re-indexing, re-ingest ID reuse, and search (`keep_document_text = False` still requires a
+       client-side `embed` model because chunk text is not sent to the index). `factoid keys` does not require a
+       client-side embed provider key, `factoid models` shows the server-side model, and `factoid doctor` checks
+       `nearest_text` on the index instead of calling `client.embed`.
+     - **Export (`factoid.exports.Turbopuffer`):** when `embed` is set, `wants_vectors` is `False`, rows omit `"vector"`,
+       and the upsert schema includes `"embed": self.embed` on `"text"`.
+169. Decided (Kyle, 2026-12-10, issues #44, #53, and #63): paid model evaluations and calibrated per-model floors for
+     `openai/gpt-6-luna`.
+     - **OpenAI `gpt-6-luna` per-model floors (#63):** analyzing 50k+ cached fact evals across `legal`, `mediasum`, and
+       `nba` showed `openai/gpt-6-luna` outputs sharper bimodal probabilities than Jev and drops 30% of valid legal
+       facts at Jev's `atomic = 0.25` and sends 75% of MediaSum facts to repair at `self_contained` target `0.50`.
+       Added `MODEL_FLOORS["openai/gpt-6-luna"]` (`grounded=0.45`, `attribution=0.05`, `self_contained=0.02`,
+       `atomic=0.05`, `useful=0.10`, `distinct=0.20`) and `MODEL_TARGETS["openai/gpt-6-luna"]` (`self_contained=0.15`),
+       leaving `MODEL_LINK` (`0.60`) and `MODEL_TRAIT` (`0.50`) at defaults where sweeps showed cleaner precision.
+       Measured impact on OpenAI-only: `mediasum` `heldout` (15 docs) cut fresh runtime 3.1x (`18m50s` to `6m06s`),
+       cut rejections 76% (`165` to `40`), and raised `facts@256` from `0.733` to `0.933` (`facts@512` `0.800` to
+       `0.933`, `facts@2048` `0.867` to `0.933`); `cuad` (10 contracts) cut rejections 42% (`690` to `398`), raised
+       coverage `0.783` to `0.891`, recall `0.652` to `0.761`, F1 `0.674` to `0.729`, and AUPR `0.840` to `0.888`;
+       `demo` rose `0.4` to `0.6`; `diligence` (`15/15`), `grounded_cases` (`0.875`), and `linking` (`0.857`) held.
+     - **Rune re-run post-`0ef176e` (#63):** `amendments` `as_of` rose `0.75` to `1.0` (`supersede_recall 0.5`),
+       `amendments_fresh` `supersede_recall` rose `0.5` to `1.0` (`as_of 0.818`), `amendments_heldout` `as_of 1.0`
+       (`supersede_recall 0.5`), `amendments_sec` `supersede_recall 0.75` (`as_of 0.909`), `diligence 15/15`,
+       `demo 0.8`, `mediasum` `heldout` (15 docs) `15/15 (1.0)` at every budget `256` to `16,384`, and `nba`
+       `playoffs` `9/11` (3,806 facts, 31 contradicted).
+     - **`ProseDocument.extract_prior_states` stays opt-in (#44):** on a 6-article single-document historical-QA repro,
+       `extract_prior_states = True` lifted `--as-of` top-1 accuracy from `1/6` to `6/6`. Across multi-document legal
+       suites, it helped `amendments_fresh` (`supersede 0.75` to `1.0`, `as_of 0.727` to `0.818`) and
+       `amendments_heldout` (`qa@2000 0.833` to `1.0`), held `demo` (`0.8`) and `diligence` (`15/15`), but regressed
+       `amendments` (`supersede 1.0` to `0.5`, `as_of 1.0` to `0.75`) and `amendments_sec` (`as_of 1.0` to `0.818`,
+       `qa@8000 1.0` to `0.909`) when prior states extracted from amendments competed with already-stored base clauses.
+       Keeping `False` by default and `True` as an opt-in for changelog/news corpora is confirmed.
+     - **`sale` vs. `partial sale` (#53):** tested the exact repro pair on Jev (`unrelated=0.63`, `contradicts=0.23`),
+       Rune (`unrelated=0.682`, `contradicts=0.009`), and OpenAI (`unrelated=0.40`, `contradicts=0.20`). All three
+       treat "partial sale" as a refinement of "sale" (`part` = `0.53`, `0.85`, `0.69`), confirming this is House
+       disclosure domain terminology rather than a general contradiction bug; the real errata bug in #53 was fixed in
+       `0ef176e`.
+170. Decided (Kyle, 2026-12-10, PR #67, Dustin Larimer): on a remote Postgres, an open, a search, and a load make a few
+     round trips, not one per row. At about 36 ms a round trip, opening the store sent 28 setup statements one at a
+     time, the index's first use sent 8 more on a second connection, and each read loaded every fact with three queries,
+     so a 36-hit search took about 6 seconds. The store's setup and the index's are each one query string, which
+     Postgres runs as one transaction under the same advisory lock. `search_facts`, `list_facts`, `entity_facts`,
+     `unlinked_facts`, `related_entities`, `claim`, and `stats` load their facts through the store's batch reads, three
+     queries for up to 500 facts, and `load_fact` builds a fact the same way. A search reads its hits' contradictions
+     with `relations_of`, two queries. `related_facts`, `contradictions`, and resolve still load one fact at a time,
+     since they stop early. A `PostgresIndex` with the store's URL and schema shares the store's connection and lock,
+     so a search waits for a write transaction in another thread, as the store's own reads do. Every app built from one
+     settings class shares its index, so when the store it shares is closed, the index opens a connection of its own.
+     Behind a proxy adding 18 ms each way, an open fell from about 1.24 seconds to 0.17, and a 36-hit search from 5.8
+     seconds to 0.28.
+171. Decided (Kyle, 2026-12-10, PR #67, Dustin Larimer): `Factoid.load_facts(ids)` returns the stored facts with those
+     ids, in their order, leaving out an id with no fact. It is the loader decision 170's reads use, so an app that
+     keeps fact ids loads many in three queries, where `load_fact` for each makes three per fact. No public method did
+     this: `list_facts` filters by class, document, and status, not by id. Not in the HTTP or MCP API.
+172. Decided (Kyle, 2026-12-10, issue #52): wire up the `Nli` fact-eval step using local ONNX cross-encoders via
+     `local/<model>` (such as `Model("local/Xenova/nli-deberta-v3-base")`), with no new dependencies beyond
+     `factoid[local]` (`onnxruntime`, `tokenizers`, and `huggingface_hub` already ship with `fastembed`).
+     - **Provider and caching:** `WORKLOADS` adds `"nli"`, `PROVIDERS["local"]` serves `("embed", "nli")`, and
+       `ModelClient.nli(premise, hypothesis)` routes through `_post("nli", ...)` so calls are metered and cached in
+       `CallLog` with `$0` list cost. `factoid models` and `factoid doctor` report and check `"nli"` when configured.
+     - **Fact eval (`Nli`):** stays opt-in (skipped when `models["nli"]` is unset). When set, builds the premise from
+       document title/date, up to 400 trailing characters of `text_before_passages`, and the cited passages, and checks
+       `entailment >= floor` (`0.5` default). Failed checks return `failed=["entailment"]` with `near_miss=True` by
+       default (`repair=False` disables repair), and `Fact.repair` / `Fact.repair_together` set `trim=True` on
+       `nli.entailment` failures so unsupported additions are trimmed rather than silently kept.
+     - **Local CPU benchmarks (`Xenova/nli-deberta-v3-base`, quantized ONNX, 8.3 ms/pair):** `grounded_cases` 13/16
+       alone (`0.812`, `7/7` supported claims at `0.983` to `0.998`, catching every padded/fabricated claim including
+       the two Grace Liu slips that OpenAI `gpt-6-luna` missed, so `Nli` + OpenAI reaches `16/16` on `grounded_cases`),
+       and `#52` Coinmara table-header repro 2/2 (false `"sold"` claim `0.003` vs. valid holding `0.995`). Live
+       end-to-end suites on `endgame-librarian.exe.xyz`: `slip_notes` with OpenAI dropped `padded_kept` from `3` to `0`
+       while keeping `5/5` real slip notes (Rune+Nli also `5/5` kept, `0` padded); `demo` held `0.8` on OpenAI (`0.8`
+       to `0.6` on Jev); `diligence` scored `14/15` on OpenAI+Nli and Rune+Nli vs. `15/15` on OpenAI alone, confirming
+       opt-in as the right default.
+173. Proposed (Dustin Larimer, 2026-12-10): Postgres reads run side by side. The store kept one connection per process,
      and every read and write took turns on it under one lock, though a Postgres read takes no lock. At about 36 ms a
      round trip, five searches made at once finished one after another, and every other load queued behind them. Writes
      keep that connection, its lock, and the advisory lock, so they apply in the same order as before. A read uses that
@@ -2406,7 +2473,7 @@ All dates are 2026-11-13 unless noted.
      what the transaction wrote. One thread alone therefore makes the same connections and round trips as before, and a
      write waits for at most the one read on that connection, not for a stream of them. Otherwise a read uses one of up
      to four more connections, opened as they are needed, and waits while all four are busy. A store holds at most five
-     connections, and one more while an export runs. Four is a constant, not a setting. This replaces decision 168's
+     connections, and one more while an export runs. Four is a constant, not a setting. This replaces decision 170's
      rule that a search through a shared `PostgresIndex` takes the store's lock and so waits for a write in another
      thread: once set up, the index reads on whichever of the store's connections is free. `close` waits for the write
      and the reads under way, and for another `close`, then closes every connection, and a read after it raises. When a
@@ -2417,13 +2484,13 @@ All dates are 2026-11-13 unless noted.
      seconds and one search 0.29, as before, and ten searches made at once took 0.60 seconds for the slowest and 0.42
      for the median, where they took 2.85 and 2.45. With six threads each reading for 50 ms at a time, a write waited at
      most 0.05 seconds, where it waited up to 1.48.
-171. Proposed (Dustin Larimer, 2026-12-11): ingest makes fewer round trips for each new fact on a remote Postgres.
+174. Proposed (Dustin Larimer, 2026-12-11): ingest makes fewer round trips for each new fact on a remote Postgres.
      Ingesting 20 made-up documents of 5 facts each, with repeats, contradictions, and supersessions among them, sent
      about 92 statements and 90 round trips for each new fact, and took 12.8 seconds a document behind a proxy adding
      18 ms each way. A first ingest of 40,000 records would take days. Five changes, none of which changes what is
      stored or what a model is asked:
      - `related_facts` and the similar facts that evals compare load their hits with `load_facts`, three queries for
-       all of them, and keep the same facts in the same order. This replaces decision 168's rule that they load one fact
+       all of them, and keep the same facts in the same order. This replaces decision 170's rule that they load one fact
        at a time: a hit list is at most 15 facts, so loading the ones past the stopping point costs less than a round
        trip each.
      - Resolve and the evals read the titles of the documents they show the decision model with

@@ -18,7 +18,7 @@
 **Website:** https://open.endgame.io/factoid, with an interactive
 [What is a fact?](https://endgame-labs.github.io/factoid/what-is-a-fact.html) page.
 
-> **Status: Version 0.1.38.** Factoid runs end to end, and five example apps publish their eval results. It covers
+> **Status: Version 0.1.39.** Factoid runs end to end, and five example apps publish their eval results. It covers
 > ingest, fact extraction with evals, entities, supersession and as-of search, settling contradictions, eval suites,
 > exports, an HTTP API, and an MCP server. [SPEC.md](https://github.com/Endgame-Labs/factoid/blob/main/SPEC.md) section 17 lists what is built.
 > [CHANGELOG.md](https://github.com/Endgame-Labs/factoid/blob/main/CHANGELOG.md) lists what changed in each version.
@@ -100,7 +100,9 @@ takes hours, so this provider fits someone with a Claude plan ingesting a few do
 sign-in by key is refused, and no key, token, or base URL in Factoid's environment reaches the program. Claude returns
 no token probabilities, so for `choose` it is asked for a probability for each option and states how sure it is. The
 fact eval floors were set on Jev's probabilities and are not tuned for these. Claude has no embedding model;
-`local/BAAI/bge-small-en-v1.5` embeds on the CPU with fastembed.
+`local/BAAI/bge-small-en-v1.5` embeds on the CPU with fastembed. The same `local/` provider also runs local ONNX NLI
+cross-encoders (such as `local/Xenova/nli-deberta-v3-base`) for the optional `nli` workload, checking entailment before
+`DecisionFloors` with no API cost.
 
 `factoid models` and `factoid doctor` name any workload whose provider cannot serve it. Cloudflare's Clef, as a
 decision model, is planned and not built yet.
@@ -829,9 +831,11 @@ class Project(Settings):
         "situate": Model("fireworks/glm-5p3-flash"),   # optional: a model for one generation step
         "embed": Model("openai/text-embedding-3-small"),
         "rerank": Model("fireworks/qwen3-reranker-8b"),    # optional
+        "nli": Model("local/Xenova/nli-deberta-v3-base"),  # optional: local ONNX entailment check (`factoid[local]`)
     }
     search = Turbopuffer(
         base_url="https://gcp-us-central1.turbopuffer.com",  # or a turbopuffer-compatible one, like blowfish
+        embed="text-embedding-3-small",                      # optional: let the search server embed writes and queries
         retrieve="hybrid-rrf",
         budget_tokens=1500,
     )
@@ -1038,11 +1042,13 @@ qualify row_number() over (partition by id order by exported_through desc) = 1;
 ### Turbopuffer
 
 The turbopuffer export writes one row per fact, keyed by the fact's id. Each row includes its vector, `text` (with a
-BM25 index), `class`, `traits`, `status`, `valid_from`, `valid_until`, `document_id`, and `entity_ids`. Entities,
-documents, and quotes are not included. Join them from the Parquet files or Factoid's API. This namespace is separate
-from the index Factoid searches itself. The export uses `TURBOPUFFER_API_KEY` or `TURBOPUFFER_BASE_URL`. Passing
-`--full` deletes the namespace and writes every fact again. In a turbopuffer filter, a fact with no `valid_from` still
-matches `valid_from < date`. Add `["valid_from", "NotEq", null]` when you need to exclude those facts.
+BM25 index), `class`, `traits`, `status`, `valid_from`, `valid_until`, `document_id`, and `entity_ids`. Pass
+`embed="model-name"` (or a turbopuffer embed config dict) to let turbopuffer or Blowfish embed `text` server-side
+instead of sending vectors from Factoid. Entities, documents, and quotes are not included. Join them from the Parquet
+files or Factoid's API. This namespace is separate from the index Factoid searches itself. The export uses
+`TURBOPUFFER_API_KEY` or `TURBOPUFFER_BASE_URL`. Passing `--full` deletes the namespace and writes every fact again. In
+a turbopuffer filter, a fact with no `valid_from` still matches `valid_from < date`. Add `["valid_from", "NotEq", null]`
+when you need to exclude those facts.
 
 ## HTTP API
 

@@ -409,7 +409,7 @@ class Fact(Registered, ModelCalls):
                         "context": self.document.context(), "text_before": self.document.text_before(self)}
             wording = getattr(type(self.document), "repair_prompt", None) or wording
             guidance.insert(0, str(getattr(type(self.document), "repair_guidance", "")).strip())
-        trim = any(name.endswith(".grounded") for name in result.failed)  # says more than its passages
+        trim = any(name.endswith((".grounded", ".entailment")) for name in result.failed)  # says more than its passages
         prompt = render(wording, fact=self, failed=result.failed, split=split, trim=trim,
                         passages=[q.text for q in self.quotes], document=document,
                         guidance="\n".join(g for g in guidance if g))
@@ -436,7 +436,7 @@ class Fact(Registered, ModelCalls):
             guidance.insert(0, str(getattr(type(doc), "repair_guidance", "")).strip())
         items = [{"key": f"R{n}", "fact": fact, "failed": result.failed, "passages": [q.text for q in fact.quotes],
                   "split": any(name.endswith((".atomic", ".too_long")) for name in result.failed),
-                  "trim": any(name.endswith(".grounded") for name in result.failed)}
+                  "trim": any(name.endswith((".grounded", ".entailment")) for name in result.failed)}
                  for n, (fact, result) in enumerate(zip(facts, results), 1)]
         prompt = render(cls.repair_batch_prompt, items=items, document=document,
                         guidance="\n".join(g for g in guidance if g))

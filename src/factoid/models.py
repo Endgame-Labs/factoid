@@ -115,7 +115,7 @@ class Provider:
         if self.runs == "plan":
             return "the claude program is not installed: install Claude Code and sign in, or set FACTOID_CLAUDE"
         if self.runs == "local":
-            return 'local embeddings need fastembed: pip install "factoid[local]"'
+            return 'local models need fastembed: pip install "factoid[local]"'
         return (f"no {self.key_env} is set. Set one with `factoid keys set {self.name}`, or set {self.base_url_env} "
                 f"to a gateway that adds credentials itself.")
 
@@ -176,7 +176,7 @@ PROVIDERS: dict[str, Provider] = {
     "claude-code": Provider("claude-code", "", "", ("choose", "generate"), access="run claude, then /login, once",
                             runs="plan"),
     # A model on this machine (see `local`), with no key.
-    "local": Provider("local", "", "", ("embed",), access='pip install "factoid[local]"', runs="local"),
+    "local": Provider("local", "", "", ("embed", "nli"), access='pip install "factoid[local]"', runs="local"),
 }
 
 #: Questions one stated-probability decision request asks at most; more go in further requests.
@@ -188,6 +188,7 @@ WORKLOADS = {
     "generate": "extract facts and describe chunks",
     "embed": "search",
     "rerank": "reorder search results (optional)",
+    "nli": "check fact entailment before decision floors (optional)",
 }
 
 #: The generation steps that can have their own model. Each counts as the `generate` workload.
@@ -790,6 +791,10 @@ class ModelClient:
         if model.provider.runs == "local":
             from . import local
 
+            if url_path == "/nli":
+                scores = local.nli(model.wire_id(), str(body["premise"]), str(body["hypothesis"]))
+                tokens = (len(str(body["premise"])) + len(str(body["hypothesis"]))) // 4
+                return {**scores, "usage": {"prompt_tokens": tokens}, "list_cost": 0.0}
             texts = list(body["input"])
             vectors = local.embed(model.wire_id(), texts)
             return {"data": [{"index": i, "embedding": v} for i, v in enumerate(vectors)],
@@ -896,6 +901,15 @@ class ModelClient:
         for row in data.get("data") or data.get("results") or []:
             scores[row["index"]] = float(row.get("relevance_score", row.get("score", 0.0)))
         return scores
+
+    # -- nli ------------------------------------------------------------------------------------------------
+
+    def nli(self, premise: str, hypothesis: str) -> dict[str, float]:
+        """Entailment, neutral, and contradiction probabilities for `(premise, hypothesis)`."""
+        model = self.model("nli")
+        body = {"model": model.wire_id(), "premise": premise, "hypothesis": hypothesis, **model.params}
+        data, _ = self._post("nli", model, "/nli", body)
+        return {k: float(data[k]) for k in ("entailment", "neutral", "contradiction")}
 
 
 def _judge_options(question: Question) -> list[str]:
