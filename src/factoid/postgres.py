@@ -272,7 +272,7 @@ class PostgresStore(Store):
     def _in(self, sql: str, ids: list[str], before: tuple[Any, ...] = (), after: tuple[Any, ...] = (),
             size: int = 500) -> list[Any]:
         """Run `sql` over all of `ids` in one query: its `in ({ids})` reads `= any(?)`, with the ids as one array."""
-        return self.query(sql.replace("in ({ids})", "= any(?)"), (*before, ids, *after)) if ids else []
+        return self.query(sql.replace("in ({ids})", "= any(?)"), (*before, list(ids), *after)) if ids else []
 
     def fact_parts(self, ids: list[str]) -> tuple[list[Any], list[Any], list[Any]]:
         """As `Store.fact_parts`, in one round trip: the three reads go out together, in a pipeline. Each sees what had
@@ -281,7 +281,7 @@ class PostgresStore(Store):
             return [], [], []
         with self._reading() as conn:
             with conn.pipeline():  # sent and answered as the block ends, so the fetches below wait for nothing
-                reads = [conn.execute(sql, (ids,)) for sql in (
+                reads = [conn.execute(sql, (list(ids),)) for sql in (
                     "select * from facts where id = any(%s)",
                     "select *, rowid as _n from quotes where fact_id = any(%s)",
                     "select *, rowid as _n from mentions where fact_id = any(%s)")]

@@ -187,13 +187,13 @@ def test_facts_save_with_quotes_mentions_and_events(store):
     assert [e["data"] for e in store.events_for("e1")].count(json.dumps({"fact": "f1", "method": "key"})) == 2
     store.add_quotes("f1", [{"document_id": "doc_1", "passage_n": 5, "start": 0, "end": 1, "text": "V"}])
     assert [q["passage_n"] for q in store.quotes("f1")][-1] == 5
-    assert store.fact_row("nope") is None and store.fact_rows(["f1", "nope"])[0]["id"] == "f1"
+    assert store.fact_row("nope") is None and store.fact_rows(("f1", "nope"))[0]["id"] == "f1"
     assert [q["text"] for q in store.quotes_of(["f1"])] == ["Orion ships.", "Vega pays Orion.", "V"]
     assert [m["entity_id"] for m in store.mentions_of(["f1", "nope"])] == ["e1"]
     with store.tx() as db:  # a quote whose fact is saved between fact_parts' reads, on Postgres
         db.execute('insert into quotes (fact_id, document_id, passage_n, start, "end", text) values (?, ?, ?, ?, ?, ?)',
                    ("f9", "doc_1", 0, 0, 1, "V"))
-    assert store.fact_parts(["f1", "f9", "nope"]) == \
+    assert store.fact_parts(("f1", "f9", "nope")) == \
         (store.fact_rows(["f1"]), store.quotes_of(["f1"]), store.mentions_of(["f1"]))
 
 
