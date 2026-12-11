@@ -14,7 +14,7 @@ from factoid import Choice, Fact, Noul, ProseDocument, Raw, judge
 from factoid.cli import cli
 from factoid.document import ClassificationError, classify_raw
 from factoid.evals import aupr, fact_eval_chain, parse_vary, precision_at_recall, prf
-from factoid.templates import template
+from factoid.templates import BUILTIN_DIR, template
 from factoid.validity import validity
 
 
@@ -712,3 +712,8 @@ def test_a_template_file_with_a_syntax_error_fails_when_it_is_named(tmp_path):
     (tmp_path / "bad.md").write_text("{% if %}")
     with pytest.raises(jinja2.TemplateSyntaxError):
         template(str(tmp_path / "bad.md"))
+
+
+def test_every_built_in_prompt_compiles():
+    for path in BUILTIN_DIR.glob("*.j2"):  # each compiles at its first render, and some render in no other test
+        template(f"factoid/{path.name}")
