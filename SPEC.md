@@ -1185,13 +1185,14 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   An export holds a lock of its own while it runs, and its cursor only moves forward. SQLite writes begin with `begin
   immediate`. An eval or `--data-dir` run uses a SQLite file in its own folder. `PostgresIndex` (pgvector cosine and
   full text search) passes the index contract but is opt-in until an eval compares its ranking with BM25. Decided
-  (decisions 170 and 173–175): with the store's URL and schema, it uses the store's connections while the store is open
-  and opens none of its own; a store's reads run on its own connection while no write holds it or waits for it, and
-  otherwise on up to four more, so reads overlap instead of taking turns; a write sends its statements together and
-  waits for answers once, at its end or where it reads rows, and a shared index sets up when the app opens and writes
-  through the store's write, under its lock; `load_facts` reads a fact's row, quotes, and mentions in one round trip,
-  however many ids it is given. Proposed (decision 177): nothing is set for a session, so the store and the index
-  work through a connection pooler in transaction mode.
+  (decisions 170, 173–175, 177, and 178): with the store's URL and schema, it uses the store's connections while the
+  store is open and opens none of its own; a store's reads run on its own connection while no write holds it or waits
+  for it, and otherwise on up to four more, so reads overlap instead of taking turns; a write sends its statements
+  together and waits for answers once, at its end or where it reads rows, and a shared index sets up when the app opens
+  and writes through the store's write, under its lock; `load_facts` reads a fact's row, quotes, and mentions in one
+  round trip, however many ids it is given; nothing is set for a session, so the store and the index work through a
+  connection pooler in transaction mode; and `Store.fact_keys(ids)` reads what orders and counts facts, without the
+  rest of their rows, in one query.
   `tests/test_store_contract.py` and `tests/test_index_contract.py` run each backend; Postgres runs when
   `FACTOID_TEST_POSTGRES_URL` is set.
 - **No document text** (decision 147, issue #22): `keep_document_text = False` keeps no document, chunk, revision, or
@@ -2553,22 +2554,36 @@ All dates are 2026-11-13 unless noted.
      and branch taking turns 40 times, `python -c "import factoid"` took 211 ms (median), where it took 346, and opening
      an app on a SQLite project and reading 200 facts took 312 ms, where it took 441. `-X importtime` puts `factoid` at
      162 ms, where it was 266.
-177. Proposed (Dustin Larimer, 2026-12-11): the Postgres store and `PostgresIndex` work through a connection pooler in
-     transaction mode, such as PgBouncer with `pool_mode = transaction` or a hosted database's pooled address, which may
-     run each transaction on another server connection. Each set the schema it searches once per connection, so a later
-     transaction could run on a server connection that searched elsewhere and fail with `relation "facts" does not
-     exist`, and psycopg's prepared statements, made once a query has run five times, could be missing there or collide
-     with another client's. Now nothing is set for a session. A write sets the path for its transaction right after
-     taking its lock, in the same pipeline, and a read sends it ahead of its statements in one pipeline, which Postgres
-     runs as one transaction, so neither waits for the server more than before, and a read connection no longer spends a
-     round trip on its path when it opens. Setting up, one string of statements, sets it with `set local`. Prepared
-     statements are off (`prepare_threshold=None`), so Postgres parses each statement again. An export's lock was a
-     session lock, taken and released in two transactions a pooler could run on two server connections, which left it
-     held and the next run of that export waiting forever. It is now a transaction lock, held by a transaction open on
-     the export's own connection while the run lasts, which costs a run one more round trip. Writes' locks were
-     transaction locks already. Through PgBouncer 1.22 in transaction mode with three server connections, the suite with
-     the Postgres store and index passes but for five tests that end a server session by its pid, hold a session lock of
-     their own, or count server sessions, which a pooler hides, and one that passes alone but not after them; on 0.1.40,
-     215 of its 365 tests failed there. Trade-offs: each read sends one more small statement, and a long export keeps a
-     transaction open on its own connection, so a server's `idle_in_transaction_session_timeout` shorter than the export
-     ends it.
+177. Decided (Kyle, 2026-12-11, PR #75, Dustin Larimer): the Postgres store and `PostgresIndex` work through a
+     connection pooler in transaction mode, such as PgBouncer with `pool_mode = transaction` or a hosted database's
+     pooled address, which may run each transaction on another server connection. Each set the schema it searches once
+     per connection, so a later transaction could run on a server connection that searched elsewhere and fail with
+     `relation "facts" does not exist`, and psycopg's prepared statements, made once a query has run five times, could
+     be missing there or collide with another client's. Now nothing is set for a session. A write sets the path for its
+     transaction right after taking its lock, in the same pipeline, and a read sends it ahead of its statements in one
+     pipeline, which Postgres runs as one transaction, so neither waits for the server more than before, and a read
+     connection no longer spends a round trip on its path when it opens. Setting up, one string of statements, sets it
+     with `set local`. Prepared statements are off (`prepare_threshold=None`), so Postgres parses each statement again.
+     An export's lock was a session lock, taken and released in two transactions a pooler could run on two server
+     connections, which left it held and the next run of that export waiting forever. It is now a transaction lock,
+     held by a transaction open on the export's own connection while the run lasts, which costs a run one more round
+     trip. Writes' locks were transaction locks already. Through PgBouncer 1.22 in transaction mode with three server
+     connections, the suite with the Postgres store and index passes but for five tests that end a server session by
+     its pid, hold a session lock of their own, or count server sessions, which a pooler hides, and one that passes
+     alone but not after them; on 0.1.40, 215 of its 365 tests failed there. Trade-offs: each read sends one more small
+     statement, and a long export keeps a transaction open on its own connection, so a server's
+     `idle_in_transaction_session_timeout` shorter than the export ends it.
+178. Decided (Kyle, 2026-12-11, PR #74, Dustin Larimer): `Store.fact_keys(ids)` gives what orders and counts facts,
+     without the rest of their rows. An app that shows a few of an entity's facts, but counts and orders all of them,
+     loaded every fact whole to do it, then dropped most. Each row holds the fact's `id`, `class`, `status`,
+     `document_id`, `source_datetime`, and `extracted_at` as stored, unparsed, and `said_last`: the stored `said_at` of
+     the quote said last, by the moment each names, as `parse_datetime` reads it. Quote times come in more than one
+     format and zone (an app's own passage time is kept as given), so the newest is found in Python, not as the
+     greatest text. A time that names no moment, such as `"05:24"`, is passed over, and `said_last` is None when no
+     quote names one. Rows come in the order of `ids`, each once, leaving out an id with no fact, as `load_facts` does.
+     It is one query, facts joined to their quotes' times, so on Postgres it is one round trip and one snapshot,
+     however many ids. It is a new method, not an option on `fact_rows` or `fact_parts`: those give whole rows, and the
+     newest quote time is a reduction neither returns. Factoid itself does not call it, so there is no fallback for a
+     store that does not subclass `Store`: an app that may hold one checks for the method. On 1,500 facts with two
+     quotes each, behind a proxy adding 18 ms each way, 20, 500, and 1,500 ids took 39, 43, and 52 ms (median of 15),
+     where `load_facts` took 40, 55, and 80. With no added lag, 1,500 ids took 17 ms, where `load_facts` took 46.

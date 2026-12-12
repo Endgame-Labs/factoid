@@ -671,7 +671,8 @@ def test_postgres_reads_any_number_of_ids_in_one_round_trip(monkeypatch, tmp_pat
         assert [q.text for q in fact.quotes] == ["Vega pays Orion.", "Orion ships."]
         assert [m.entity_id for m in fact.mentions] == ["e1"]
         assert [r["id"] for r in app.store.entity_rows(["e1", *ids])] == ["e1"]
-        assert trips() == (1, 4)
+        assert [r["id"] for r in app.store.fact_keys([*(f"nope{i}" for i in range(1499)), "f1"])] == ["f1"]
+        assert trips() == (1, 5)
     finally:
         app.store.close()
         _drop(schema)
