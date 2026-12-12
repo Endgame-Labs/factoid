@@ -965,7 +965,9 @@ class Project(Settings):
 
 Put the URL in the environment, not in `settings.py`: `FACTOID_POSTGRES_URL=postgresql://user:pass@host/db`. With no
 URL at all, libpq's own variables (`PGHOST`, `PGDATABASE`, `PGUSER`, and `PGPASSWORD`) and `~/.pgpass` apply.
-Factoid creates the schema (`factoid` unless you name one) and its tables on first use.
+Factoid creates the schema (`factoid` unless you name one) and its tables on first use. A pooled URL works too, such as
+PgBouncer's in transaction mode or a hosted database's pooled address: each transaction sets what it needs, and prepared
+statements stay off.
 
 Postgres holds the same tables as SQLite: documents, facts, quotes, mentions, entities, relations, and the event log.
 Every write takes a lock for the schema before it starts, so writes from all processes apply one at a time. Each write

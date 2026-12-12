@@ -2,6 +2,14 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
+## Unreleased
+
+- **Postgres works through a pooler in transaction mode.** A pooled connection string, such as PgBouncer's in
+  transaction mode or a hosted database's pooled address, works for the Postgres store and `PostgresIndex`, where a
+  later read or write could fail with `relation "facts" does not exist` or a missing prepared statement. Each
+  transaction now sets the schema it searches, in the round trip it already makes, and prepared statements are off. Two
+  runs of one export still take turns, and an export makes one more round trip.
+
 ## 0.1.40 (2026-12-11)
 
 - **Postgres reads run side by side (#70).** A Postgres store reads on its own connection while no write holds it or

@@ -13,6 +13,10 @@ from all processes apply one at a time, as they do in SQLite. Writes are short (
 document's rows; model calls happen outside them), so ingest from many processes still runs in parallel where the time
 goes. Because events are numbered under that lock, an event with a lower `seq` always commits before one with a higher
 `seq`, and an export that read up to event N never misses an event below N that committed later. Reads take no lock.
+
+Each transaction sets the schema it searches, and nothing is set for a session, so the store and the index work
+through a connection pooler that may hand each transaction another server connection, as PgBouncer in transaction mode
+does.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ import queue
 import re
 import threading
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, suppress
 from typing import Any
 
 from .search import Index
@@ -111,6 +115,23 @@ def _sql(sql: str) -> str:
     return sql.replace("%", "%%").replace("?", "%s")
 
 
+def _path(schema: str) -> str:
+    """The statement that makes the transaction it runs in search `schema`, then `public`, where pgvector's type is."""
+    return f"select set_config('search_path', '\"{schema}\", public', true)"
+
+
+@contextmanager
+def _searching(conn: Any, schema: str) -> Iterator[None]:
+    """Statements sent inside it search `schema`: they go out after the path in one pipeline, which runs them as one
+    transaction, so read their rows after it ends. Inside a write's pipeline, the write set the path."""
+    if conn.pgconn.pipeline_status:
+        yield
+        return
+    with conn.pipeline():
+        conn.execute(_path(schema))
+        yield
+
+
 def _key(*parts: str) -> int:
     """A 64-bit advisory lock key for these names."""
     return int.from_bytes(hashlib.sha256(":".join(("factoid", *parts)).encode()).digest()[:8], "big", signed=True)
@@ -185,7 +206,7 @@ class PostgresStore(Store):
         # One round trip: a query string of many statements runs as one transaction, so two processes creating the
         # same tables at once take turns under the lock.
         self._conn.execute(f'select pg_advisory_xact_lock({self._write_key}); create schema if not exists "{schema}"; '
-                           f'set search_path to "{schema}"; {SCHEMA}')
+                           f'set local search_path to "{schema}"; {SCHEMA}')
 
     def _connect(self) -> Any:
         try:
@@ -194,7 +215,9 @@ class PostgresStore(Store):
         except ImportError as err:
             raise RuntimeError("the Postgres store needs psycopg: install factoid[postgres], or add psycopg[binary] "
                                "to the project's dependencies") from err
-        return psycopg.connect(self.url, autocommit=True, row_factory=dict_row, application_name="factoid")
+        # No prepared statements: a pooler in transaction mode may run the next on a connection that never saw them.
+        return psycopg.connect(self.url, autocommit=True, row_factory=dict_row, application_name="factoid",
+                               prepare_threshold=None)
 
     def close(self) -> None:
         """Close every connection, once the write, the reads, and any other close under way end. A read after that
@@ -221,6 +244,7 @@ class PostgresStore(Store):
                 with self._conn.pipeline():  # leaving it sends what is left before it reads, as a fetch does
                     self._conn.execute("begin")
                     self._conn.execute("select pg_advisory_xact_lock(%s)", (self._write_key,))
+                    self._conn.execute(_path(self.schema))
                     yield self.db
                     self._conn.execute("commit")
             except BaseException:
@@ -253,13 +277,7 @@ class PostgresStore(Store):
                 yield self._conn
                 return
             if conn is None or conn.closed:  # not opened yet, or dropped
-                opened = self._connect()
-                try:
-                    opened.execute(f'set search_path to "{self.schema}", public')  # as the index's own, for pgvector
-                except BaseException:
-                    opened.close()
-                    raise
-                conn = opened
+                conn = self._connect()
             yield from self._dropping_idle(conn)
         finally:
             self._readers.put(conn)
@@ -284,11 +302,15 @@ class PostgresStore(Store):
 
     def query(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> list[Any]:
         with self._reading() as conn:
-            return _Db(conn).execute(sql, params).fetchall()
+            with _searching(conn, self.schema):
+                read = _Db(conn).execute(sql, params)
+            return read.fetchall()
 
     def one(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> Any | None:
         with self._reading() as conn:
-            return _Db(conn).execute(sql, params).fetchone()
+            with _searching(conn, self.schema):
+                read = _Db(conn).execute(sql, params)
+            return read.fetchone()
 
     def _in(self, sql: str, ids: list[str], before: tuple[Any, ...] = (), after: tuple[Any, ...] = (),
             size: int = 500) -> list[Any]:
@@ -303,7 +325,7 @@ class PostgresStore(Store):
         with self._reading() as conn:
             # Inside a write transaction's pipeline, queue onto it directly (a nested pipeline would sync first);
             # otherwise open one so leaving it sends and answers all three together.
-            with nullcontext() if conn.pgconn.pipeline_status else conn.pipeline():
+            with _searching(conn, self.schema):
                 reads = [conn.execute(sql, (list(ids),)) for sql in (
                     "select * from facts where id = any(%s)",
                     "select *, rowid as _n from quotes where fact_id = any(%s)",
@@ -334,16 +356,14 @@ class PostgresStore(Store):
 
     @contextmanager
     def exporting(self, name: str) -> Iterator[None]:
-        """Two runs of one export, in any processes, take turns: a session advisory lock on a connection of its own,
-        so the store's shared connection stays free while a run waits."""
+        """Two runs of one export, in any processes, take turns: an advisory lock held by a transaction open on a
+        connection of its own while the run lasts, so the store's shared connection stays free while a run waits, and
+        a pooler keeps the lock and its release on one server connection."""
         import psycopg
 
-        with self._export_lock(name), psycopg.connect(self.url, autocommit=True) as conn:
-            conn.execute("select pg_advisory_lock(%s)", (_key("export", self.schema, name),))
-            try:
-                yield
-            finally:
-                conn.execute("select pg_advisory_unlock(%s)", (_key("export", self.schema, name),))
+        with self._export_lock(name), psycopg.connect(self.url, autocommit=True) as conn, conn.transaction():
+            conn.execute("select pg_advisory_xact_lock(%s)", (_key("export", self.schema, name),))
+            yield
 
 
 # -- search ------------------------------------------------------------------------------------------------------
@@ -413,12 +433,11 @@ class PostgresIndex(Index):
 
                 conn = self._store._conn if self._store is not None else psycopg.connect(
                     self.url or os.environ.get(self.env, ""), autocommit=True, row_factory=dict_row,
-                    application_name="factoid")
-                # Reset first: a store's connection searches only its schema, and the extension goes where a new
-                # connection would put it.
-                conn.execute(f'select pg_advisory_xact_lock({_key("write", self.schema)}); reset search_path; '
-                             f'create extension if not exists vector; create schema if not exists "{self.schema}"; '
-                             f'set search_path to "{self.schema}", public; {_INDEX_SCHEMA}')
+                    application_name="factoid", prepare_threshold=None)  # as the store's, for a pooler
+                # The server's default path first, so the extension goes where a new connection would put it.
+                conn.execute(f'select pg_advisory_xact_lock({_key("write", self.schema)}); set local search_path to '
+                             f'default; create extension if not exists vector; create schema if not exists '
+                             f'"{self.schema}"; set local search_path to "{self.schema}", public; {_INDEX_SCHEMA}')
                 self._conn = conn
             return self._conn
 
@@ -437,9 +456,14 @@ class PostgresIndex(Index):
         if store is not None and self._conn is not None:
             with store._reading() as conn:
                 if not conn.closed:
-                    return conn.execute(sql, params).fetchall()
+                    with _searching(conn, self.schema):
+                        read = conn.execute(sql, params)
+                    return read.fetchall()
         with self._lock:
-            return self._db().execute(sql, params).fetchall()
+            db = self._db()
+            with _searching(db, self.schema):
+                read = db.execute(sql, params)
+            return read.fetchall()
 
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
         from psycopg.types.json import Jsonb
@@ -453,7 +477,8 @@ class PostgresIndex(Index):
         with self._lock:
             db, store = self._db(), self._store
             # On a store it shares, a store write, so it is one round trip, or part of the write under way.
-            with store.tx() if store is not None else db.transaction(), db.cursor() as cur:
+            with store.tx() if store is not None else db.transaction(), _searching(db, self.schema), \
+                    db.cursor() as cur:
                 cur.executemany(
                     "insert into index_rows (ns, id, text, attrs, vector) values (%s, %s, %s, %s, %s::vector) "
                     "on conflict (ns, id) do update set text = excluded.text, attrs = excluded.attrs, "
@@ -463,7 +488,9 @@ class PostgresIndex(Index):
         if not ids:
             return
         with self._lock:
-            self._db().execute("delete from index_rows where ns = %s and id = any(%s)", (namespace, list(ids)))
+            db = self._db()
+            with _searching(db, self.schema):
+                db.execute("delete from index_rows where ns = %s and id = any(%s)", (namespace, list(ids)))
 
     def vectors(self, namespace: str, ids: list[str]) -> dict[str, list[float]]:
         if not ids:
