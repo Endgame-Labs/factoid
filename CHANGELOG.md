@@ -2,7 +2,7 @@
 
 Features and fixes that change what Factoid does, by version. `SPEC.md` has the reasons behind each one.
 
-## Unreleased
+## 0.1.41 (2026-12-11)
 
 - **Postgres works through a pooler in transaction mode (#75).** A pooled connection string, such as PgBouncer's in
   transaction mode or a hosted database's pooled address, works for the Postgres store and `PostgresIndex`, where a
